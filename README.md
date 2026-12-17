@@ -18,6 +18,6 @@ The file is separate on purpose: tmux must know the alias **before it parses the
 
 - [Product requirements](PRD.md) — experience, proposed installation, examples, scope and acceptance criteria.
 - [Technical specification](SPEC.md) — expansion, quoting, reloads, compatibility and isolated tests.
-- [Working configuration prototype](https://github.com/dabstractor/tmux-config/blob/f435e994edd3fc790763156cc11331493c88ef18/repeat-keys.conf) — an example, not a plugin dependency.
+- [Implementation checklist](SPEC.md#standalone-implementation-checklist) — start in a clean checkout. All example keys, table names and commands are caller input, never plugin defaults or required fixtures.
 
 Optional: [Tubular](https://github.com/dabstractor/tubular-tmux) can style these tables. [tmux-soft-close](https://github.com/dabstractor/tmux-soft-close) is a separate project; **never** put a destructive operation in a repeat group by accident.

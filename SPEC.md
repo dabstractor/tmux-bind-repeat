@@ -1,8 +1,30 @@
 # Technical specification · tmux-bind-repeat v1
 
-**Design, not current implementation.** [PRD](PRD.md) defines the user contract. This document defines the expansion, failure boundaries and release tests. Start with the [prototype helper](https://github.com/dabstractor/tmux-config/blob/f435e994edd3fc790763156cc11331493c88ef18/scripts/bind-repeat.sh) and [example groups](https://github.com/dabstractor/tmux-config/blob/f435e994edd3fc790763156cc11331493c88ef18/repeat-keys.conf). Neither is a runtime dependency.
+**Design, not current implementation.** [PRD](PRD.md) defines the user contract. This document defines the expansion, failure boundaries and release tests. Implement from this repository alone. The [product boundary](PRD.md#product-boundary--mandatory) is normative. Treat all example bindings, colors, paths and group names as arbitrary inputs, not requirements. Do not fetch, read, patch or install into a consumer's config to complete this task.
 
 [Interface](#public-interface) · [Setup](#registration-and-parse-order) · [Bindings](#the-two-bindings) · [Input](#input-and-lifetime-model) · [Removal](#reload-and-removal) · [Tests](#test-and-release-plan)
+
+## Standalone implementation checklist
+
+**Deliverable:** a fresh clone runs its own tests with tmux, POSIX sh and Python 3 stdlib for tests, without network access or sibling repositories. Work only in this repo. No personal defaults in runtime code, fallbacks, installer, fixtures or migration branches. Do not install the result into a live server. The spec controls mechanics; examples never override it.
+
+1. Write `tests/test_isolation.py` first. Stub the transport, prove that a missing or foreign socket is rejected before spawning tmux, then build the isolated PTY harness described below. Test with an empty HOME and a nonstandard checkout path. Never issue a server command to discover the user's current configuration.
+2. Build `scripts/bind-repeat.sh` and the native pair. Use a disposable server and a pair of hand-written native bindings as the control. Test validation failures before adding alias loading. Then add executable `bind_repeat.tmux`, ownership and optional file handling. Both scripts must pass `sh -n` and use no Bash extensions.
+3. Add `tests/test_registration.py` and `tests/test_input.py`. Provide **one** command from the repository root: `python3 -B -m unittest discover -s tests -p 'test_*.py' -v`. No network, git submodules, user configuration, TPM installation or theme. Missing tmux/PTY capability must be a clear failure for the full suite, not a green run with all integration tests skipped.
+4. Run the matrix below from a fresh directory. Capture tmux version, OS, command, counts, failures/skips and native differences. Ship the release README with precise setup and removal examples. Do not mark a behavior supported just because `list-keys` looks correct.
+5. Stop at the standalone boundary. Downstream users may now apply any profile by public alias and file loading alone. A real user's profile is an **external test of the unchanged artifact**, never the baseline from which this plugin derives behavior.
+
+### Deterministic acceptance fixture
+
+In the harness create an ordinary attached PTY, a raw byte recorder in the pane and empty `@trace`. The following declarations live **only in a generated fixture**:
+
+```tmux
+bind-repeat a alpha 'set-option -ag @trace A'
+bind-repeat b alpha 'set-option -ag @trace B'
+bind-repeat d beta  'set-option -ag @trace D'
+```
+
+Set a generous native repeat interval in the fixture, not the product. With the native prefix, type prefix `a`, bare `b`, bare `d`: `@trace` must be `AB`, the pane receives exactly `d`, and `beta` never activates. Then prefix `d`, wait for actual expiry past the configured interval, type bare `a`: expect `ABD` and pane bytes `da`. Repeat with a fresh server, different prefix, different characters/table names and changed commands; add a root shortcut for the nonmember and expect its marker once instead of pane bytes. Neither profile is a supported-name list. Bind no declarations in a third run and compare the complete keymap to the pre-install snapshot.
 
 ## Architecture
 
@@ -34,13 +56,13 @@ No daemon, cache, generated config on disk, user config edits, external package 
 1. Resolve the plugin directory from the executable, not `$PWD`, `$HOME` or a TPM default. Use the invoking server's socket; validate a nonempty socket context, then use explicit `tmux -N -S "$socket"` on follow-up calls. Never retry against a default server. Don't mistake a client message line for query output; use a context-free subprocess for captured queries. Paths with spaces must work when the launcher itself supports them. Do not promise that all TPM versions handle spaces.
 2. Target tmux 3.8+ initially. Gate on required behavior: positional arguments to `run-shell`, `-E`, `#{q:...}`, `send-keys -K` with the triggering key, custom repeat tables and native `refresh-client`. Check capabilities without injecting live keys; use isolated release tests for semantics. Report unsupported builds before editing bindings. No version sorting by decimal floats.
 3. Read the server's `command-alias` array, including indices and exact values. Identify entries by complete alias name, not substring. Claim a free numeric slot, reusing the same owned slot on reload. No unconditional `[100]`. Record ownership in a namespaced private server option (`@_bind_repeat_*`); compare current value before changing/removing anything. A foreign alias named `bind-repeat`, an ambiguous duplicate, or changed owner value is an error: preserve it and skip the file. Serialize concurrent initializers or use an atomic in-server check so a competing registration cannot silently disappear.
-4. The prototype alias, shown **schematically** for a simple path, is:
+4. Alias value, shown **schematically** for a simple path (not literal shell or tmux source):
 
-   ```tmux
-   set -s command-alias[100] 'bind-repeat=run-shell -E "sh /path/to/bind-repeat.sh #{q:socket_path} #{q:1} #{q:2} #{q:3} #{q:4}"'
+   ```text
+   command-alias[FREE_INDEX] ← bind-repeat=run-shell -E "sh HELPER_PATH s#{q:socket_path} k#{q:1} t#{q:2} c#{q:3} x#{q:4}"
    ```
 
-   Compute the actual slot and safely encode the absolute helper path through the alias parser and the single shell boundary. The fourth format is an extra-argument sentinel, not part of the public API; normalize the absent case. Keep `#{q:...}` literal until alias invocation. Never use shell `eval`, concatenate the command into script source, or pass an untrusted string to `sh -c`. Pass each field as its own argument. Cover dollar signs, quotes, hashes, backslashes, whitespace and semicolons in tests.
+   Compute the actual slot and safely encode the absolute helper path through the alias parser and the single shell boundary. Use fixed field prefixes so an empty expansion cannot shift the remaining shell arguments. Require exactly five adapter arguments, validate each tag, strip one character and reject a nonempty extra field. The fourth alias field is an extra-argument sentinel, not part of the public API. A parser that collapses absent and empty arguments cannot enforce an exact arity for an explicitly empty fourth argument; disclose that limit rather than inventing a shell parser. Keep `#{q:...}` literal until alias invocation. Never use shell `eval`, concatenate the command into script source, or pass an untrusted string to `sh -c`. Pass each field as its own argument. Cover dollar signs, quotes, hashes, backslashes, whitespace and semicolons in tests.
 5. Confirm registration and set readiness. If configured, source the one literal file synchronously in a **new parse** using tmux arguments, not a constructed shell command. Escape any tmux glob characters or reject an ambiguous path with a clear message. Guard recursive sourcing; the file must not load the plugin or TPM. Propagate file errors with path/line where available. An invalid file does not uninstall a valid alias.
 6. Never load asynchronously (`run-shell -b`) on the registration path. A post-TPM consumer can use a separate `source-file` instead of `@bind-repeat-file`. No plugin can make an alias visible retroactively to the parser already processing `tmux.conf`.
 
@@ -100,9 +122,9 @@ For uninstall remove the declaration source and plugin loader. Existing server b
 | Real PTY, two clients, two groups with counters | Every key as entry, alternate direction and speed, keypress count and ordered effects, isolation across clients. No extra pane bytes. BR2, BR3. |
 | PTY + normal text, paste, Unicode, root Meta shortcut, prefix during repeat | Record bytes/actions, verify exactly once, no cross-group action. Native prefix and custom root-to-prefix dispatch. Test copy mode and user command switching tables. BR3, BR5. |
 | Native control pair vs generated pair | Vary initial delay, repeat delay, zero and unequal intervals. Observe table before/after timeout with bounded waits, not fixed short sleeps. No stale reset of a newer table. BR4, BR6. |
-| Five groups, 20 declarations from the prototype | Arrows, punctuation, brackets, Meta and Shift variants; both commands in a list run once in order; an execution-time format reports the pressing pane. BR1, BR2, BR7. |
+| Generated groups of different sizes and names | Arrows, punctuation, brackets, Meta and Shift variants; both commands in a list run once in order; an execution-time format reports the pressing pane. BR1, BR2, BR7. |
 | Invalid and adversarial arguments | Empty/extra args, reserved names, injection text, `-`, literal `;`, quotes, `$()`, `#{...}`, trailing separators, missing and recursive files. A sentinel file must not be created at registration. BR8. |
-| Ownership and error paths | Occupied slot 100, foreign alias, changed alias, changed command, deleted line, explicit unbind, second server, simultaneous reload. Verify unrelated bindings/options byte-for-byte. BR7–BR9. |
+| Ownership and error paths | Occupied candidate slot, foreign alias, changed alias, changed command, deleted line, explicit unbind, second server, simultaneous reload. Verify unrelated bindings/options byte-for-byte. BR7–BR9. |
 | Hot path and portability | Trace a burst of native actions: no helper or shell invocation after setup. `sh -n`, POSIX shell checks, minimum and latest supported tmux. Confirm with and without optional theme. BR6, BR9. |
 
 Use a real PTY for key semantics, not just `send-keys` to a pane or snapshots of `list-keys`. Record actual versions and dependencies in the README. Block release on lost/duplicate input, broken cold start, cross-server effects or unknown alias ownership.

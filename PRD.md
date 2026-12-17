@@ -2,6 +2,12 @@
 
 **Status:** proposed public interface; implementation not shipped. [Technical specification](SPEC.md) · [Overview](README.md)
 
+## Product boundary — mandatory
+
+Build and verify this plugin **before** integrating any real dotfiles. The plugin owns the alias, validation and native two-binding expansion. The consumer owns every key, group name, action, repeat interval, prefix route, conflict resolution and visual choice. Examples illustrate syntax only. No built-in groups, personal presets, special cases for the author's keys, paths, alias slots, editor, other plugins or preferred shell. Do not ship a copy of a consumer profile, even as a default-off preset or required test fixture.
+
+A clean checkout must work offline against stock tmux with synthetic declarations written for these tests. A downstream configuration may later apply its preferences through the same public interface as any other user. If that needs a private option, a patch, or recognition of a particular keymap, the extraction has failed.
+
 ## 1. The problem
 
 People use the prefix to say *which operation* they mean. They want several quick nudges, not several prefix chords. Plain `bind -r` in `prefix` works until resizing, moving panes and navigating all share one repeat context. At that point an unrelated repeatable prefix key can run when the user expected normal input. Separate tmux tables solve this, but wiring two bindings for each key by hand is tedious and easy to get subtly wrong.
@@ -100,5 +106,5 @@ set -g @tubular_resize_color '#ffa066'
 ## 6. Delivery and definition of done
 
 1. Prove the two-binding expansion and key redispatch against a real client. Set the version floor from evidence. If an advertised ordinary key is swallowed, fix the implementation or narrow the supported behavior before release; do not paper over it with root interceptors.
-2. Package the alias, diagnostic path and optional file loading. Port the representative five-group configuration as a test fixture, not a shipped keymap. Verify every BR row, including cold starts without TPM or Tubular.
+2. Package the alias, diagnostic path and optional file loading. Verify every BR row with two unrelated synthetic keymaps, including cold starts without TPM or a theme. Do not load or copy any real user's config. Only after these pass may a separate consumer checkout exercise its own profile as a normal end-to-end test.
 3. Ship working README recipes, supported tmux/OS matrix, limitations, upgrade and unbind steps, changelog and project license. Remove design-stage banners only with runnable code and passing isolated tests. No dependency on the author's config repository at installation or runtime.
