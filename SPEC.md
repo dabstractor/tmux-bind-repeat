@@ -1,0 +1,108 @@
+# Technical specification · tmux-bind-repeat v1
+
+**Design, not current implementation.** [PRD](PRD.md) defines the user contract. This document defines the expansion, failure boundaries and release tests. Start with the [prototype helper](https://github.com/dabstractor/tmux-config/blob/f435e994edd3fc790763156cc11331493c88ef18/scripts/bind-repeat.sh) and [example groups](https://github.com/dabstractor/tmux-config/blob/f435e994edd3fc790763156cc11331493c88ef18/repeat-keys.conf). Neither is a runtime dependency.
+
+[Interface](#public-interface) · [Setup](#registration-and-parse-order) · [Bindings](#the-two-bindings) · [Input](#input-and-lifetime-model) · [Removal](#reload-and-removal) · [Tests](#test-and-release-plan)
+
+## Architecture
+
+| Proposed file | Responsibility |
+| --- | --- |
+| `bind_repeat.tmux` | Sole executable TPM entry point. POSIX sh, locate its directory, resolve the invoking server, check capabilities, register one alias, optionally source one file. |
+| `scripts/bind-repeat.sh` | Config-time adapter only. Validate inputs, quote key/command for tmux, install the two native bindings, report errors. |
+| `tests/` | Disposable server harness, fixture config, terminal-driven behavior, input validation and install/reload tests. Python stdlib acceptable for tests only. |
+| `README.md`, `PRD.md`, `SPEC.md`, `CHANGELOG.md`, `LICENSE` | Release documentation; the README must distinguish released behavior from future plans. |
+
+No daemon, cache, generated config on disk, user config edits, external package dependency, hook registration or global key-table switch during setup. Prefer an implementation small enough to audit alongside the native equivalent.
+
+## Public interface
+
+| Name | Contract |
+| --- | --- |
+| `bind-repeat KEY TABLE COMMAND` | Server command alias expanded at parse time; installs bindings, does not execute `COMMAND`. Exactly three logical arguments. |
+| `@bind-repeat-file` | Global session option read once per plugin invocation. Empty/unset: install only the alias. Otherwise an absolute, readable file to `source-file` after registration. No glob expansion, list splitting or implicit search. |
+| `@bind-repeat-ready` | Server user option, `1` only when this installation's alias is usable. Clear owned readiness on init failure. It signals registration, **not** that every line of the optional file succeeded. Useful for guarded post-TPM sourcing. |
+
+**KEY:** a single concrete tmux keyboard key name or character. Support arrows, modifiers, comma, dot, equals, leading `-`, `[`/`]` and quoted literal `;`. Do not split on spaces or `+`. Reject empty, newline/control injection, `Any`, `None` and wildcard/mouse pseudo-keys. Let tmux perform final key validation and canonicalization; do not invent a second modifier grammar.
+
+**TABLE:** ASCII `[A-Za-z0-9_][A-Za-z0-9_-]*` (case-sensitive). Reserve `root`, `prefix`, built-in mode tables including `copy-mode`, `copy-mode-vi`, `view-mode`, and the effective default key table. Document that callers must avoid tables used by other plugins or as default tables by other sessions. This is the only user field interpolated into the generated dispatcher; validate it first under a deterministic locale.
+
+**COMMAND:** one nonblank string of trusted tmux command syntax. Use single quotes around multiword and multiple commands, e.g. `'display-message "#{pane_id}"; resize-pane -R 2'`. Preserve formats for execution in the pressing client's context. Do not expand `#{pane_id}` in the loader. No brace-block or variadic command API promised. A quoted `run-shell` inside `COMMAND` is user code. Reject missing fields and unexpected nonempty trailing arguments with a usage hint. Test how the tmux version represents missing versus empty trailing arguments and document any parser limitation.
+
+## Registration and parse order
+
+1. Resolve the plugin directory from the executable, not `$PWD`, `$HOME` or a TPM default. Use the invoking server's socket; validate a nonempty socket context, then use explicit `tmux -N -S "$socket"` on follow-up calls. Never retry against a default server. Don't mistake a client message line for query output; use a context-free subprocess for captured queries. Paths with spaces must work when the launcher itself supports them. Do not promise that all TPM versions handle spaces.
+2. Target tmux 3.8+ initially. Gate on required behavior: positional arguments to `run-shell`, `-E`, `#{q:...}`, `send-keys -K` with the triggering key, custom repeat tables and native `refresh-client`. Check capabilities without injecting live keys; use isolated release tests for semantics. Report unsupported builds before editing bindings. No version sorting by decimal floats.
+3. Read the server's `command-alias` array, including indices and exact values. Identify entries by complete alias name, not substring. Claim a free numeric slot, reusing the same owned slot on reload. No unconditional `[100]`. Record ownership in a namespaced private server option (`@_bind_repeat_*`); compare current value before changing/removing anything. A foreign alias named `bind-repeat`, an ambiguous duplicate, or changed owner value is an error: preserve it and skip the file. Serialize concurrent initializers or use an atomic in-server check so a competing registration cannot silently disappear.
+4. The prototype alias, shown **schematically** for a simple path, is:
+
+   ```tmux
+   set -s command-alias[100] 'bind-repeat=run-shell -E "sh /path/to/bind-repeat.sh #{q:socket_path} #{q:1} #{q:2} #{q:3} #{q:4}"'
+   ```
+
+   Compute the actual slot and safely encode the absolute helper path through the alias parser and the single shell boundary. The fourth format is an extra-argument sentinel, not part of the public API; normalize the absent case. Keep `#{q:...}` literal until alias invocation. Never use shell `eval`, concatenate the command into script source, or pass an untrusted string to `sh -c`. Pass each field as its own argument. Cover dollar signs, quotes, hashes, backslashes, whitespace and semicolons in tests.
+5. Confirm registration and set readiness. If configured, source the one literal file synchronously in a **new parse** using tmux arguments, not a constructed shell command. Escape any tmux glob characters or reject an ambiguous path with a clear message. Guard recursive sourcing; the file must not load the plugin or TPM. Propagate file errors with path/line where available. An invalid file does not uninstall a valid alias.
+6. Never load asynchronously (`run-shell -b`) on the registration path. A post-TPM consumer can use a separate `source-file` instead of `@bind-repeat-file`. No plugin can make an alias visible retroactively to the parser already processing `tmux.conf`.
+
+## The two bindings
+
+For `bind-repeat Left resize-repeat 'resize-pane -L 2'` the behavioral equivalent is:
+
+```tmux
+bind-key -r -T resize-repeat Left resize-pane -L 2
+bind-key -T prefix Left { switch-client -T resize-repeat ; send-keys -K ; refresh-client }
+```
+
+- Install the group binding **first**. Use `bind-key -r -T "$table" -- "$key" "$command"` as arguments to tmux, not reparsed shell text. `--` protects dash keys. A trailing semicolon in a tmux CLI argument is a command separator even if shell-quoted: escape a literal semicolon key at the tmux boundary. Preserve inner command separators; test final separators separately.
+- Install the nonrepeatable prefix dispatcher only after the first binding succeeds. The dispatcher is a fixed native command list plus the validated table name. No duplicate copy of `COMMAND`, `send-keys` to the pane, recursive prefix binding or timer. If the second install fails, report the precise partial change; restore only a provably owned change or give exact unbind instructions. Do not claim file-level transactions.
+- `switch-client -T` selects the group for the initiating client. `send-keys -K` with **no key arguments** reprocesses the triggering key in that table. This executes the same `-r` binding used for the second press, including tmux's native initial delay and repeat accounting. The prefix dispatcher itself must not be `-r`.
+- Use native `refresh-client` for entry feedback. This is not `@tubular_end`, a root reset or a delayed timer. No dependency on `@tubular_refresh` or private theme state. If timing varies by release, test when the table is visible to format consumers; do not introduce sleeps.
+
+## Input and lifetime model
+
+| State / event | Expected transition |
+| --- | --- |
+| Normal → user's prefix | tmux or user's dispatcher enters `prefix`; plugin does nothing yet. |
+| `prefix` + member K | Enter K's group G; execute K once; native repeat lifetime begins if enabled. |
+| G + member J before expiry | Execute J once in this client; native repeat interval applies. |
+| G + nonmember | No call to another group's prefix dispatcher. tmux handles the nonmatch via normal repeat fallback; ordinary input/root action must be delivered exactly once. |
+| Timeout or disabled repeat | No delayed plugin work. Match native behavior for initial vs subsequent delays and zero settings. |
+| New prefix, copy mode, detach, command changes table | Defer to native/client configuration. Never restore a stale table asynchronously. |
+
+No root `Any`, no emulated fallthrough. A root-mapped leader that explicitly enters `prefix` may be useful if a native leader retains repeat state on a specific build. Publish tested differences and a **user-owned** example if needed; never change `prefix`, `prefix2`, `key-table` or root routes to fix them. Bindings are server-wide; active tables are per client; delays follow effective session options.
+
+## Reload and removal
+
+Unchanged reloads produce exactly one alias and the same two bindings per key. A declaration replaces the corresponding prefix key and `(TABLE, KEY)` only. Last explicit binding wins. Moving a key to a different group does not remove its old group entry; remove that entry yourself. This is deliberately imperative, not a hidden registry of every user's bindings.
+
+```tmux
+# Before removing Left from resize-repeat, inspect both entries with list-keys.
+unbind-key -q -T resize-repeat Left
+unbind-key -q -T prefix Left
+# Then restore your previous prefix binding, if any.
+```
+
+For uninstall remove the declaration source and plugin loader. Existing server bindings are native and survive loader removal. Inspect `show-options -s command-alias` and remove only the confirmed owned array element with `set-option -su 'command-alias[INDEX]'` (substitute its number), plus owned metadata. Never recommend `unbind -a`, clearing the alias array, killing a server or resetting user options. A fresh server naturally starts without these registrations.
+
+## Diagnostics and operational limits
+
+- Errors begin `tmux-bind-repeat:`. Give the invalid argument or location, expected syntax and remedy. Do not echo full command text containing secrets. No output on successful load. TPM may discard stdout/stderr; also surface a concise tmux message for setup failures. Missing file: name the path, leave alias usable. Bad declaration: no prefix dispatcher for an invalid entry; unrelated entries already installed remain valid.
+- Runtime command errors are ordinary tmux errors. Do not parse the user's command language or run it speculatively. No silent fallback to a different binding or automatic remap.
+- Measure setup separately from the hot path. A bounded helper invocation per declaration at load is acceptable. No external process, key hook, polling or option mutation per repeat by the plugin. No network, `$HOME` writes, project-local executable discovery or mandatory `bc`, `jq` or Python.
+
+## Test and release plan
+
+**Safety invariant:** generate a private temporary directory, HOME, XDG roots and absolute socket per test; remove inherited `TMUX`/`TMUX_PANE`, disable real config, shell startup files, TPM and persistence. Start only a disposable `-f /dev/null -S <private>` server. Every subsequent call, including subprocesses and cleanup, must require the owned socket and `-N`. Fail before spawn on missing/foreign socket. Verify ownership and server identity before teardown; never issue an untargeted shutdown or use a user's existing socket. Test any TPM integration with a vendored fixture or disposable checkout only.
+
+| Fixture | Assertions / linked requirements |
+| --- | --- |
+| Empty config; manual and TPM-like load, path with spaces | No accidental binds; separate parse works from cold; reload three times without duplicate aliases. BR1, BR7, BR9. |
+| Real PTY, two clients, two groups with counters | Every key as entry, alternate direction and speed, keypress count and ordered effects, isolation across clients. No extra pane bytes. BR2, BR3. |
+| PTY + normal text, paste, Unicode, root Meta shortcut, prefix during repeat | Record bytes/actions, verify exactly once, no cross-group action. Native prefix and custom root-to-prefix dispatch. Test copy mode and user command switching tables. BR3, BR5. |
+| Native control pair vs generated pair | Vary initial delay, repeat delay, zero and unequal intervals. Observe table before/after timeout with bounded waits, not fixed short sleeps. No stale reset of a newer table. BR4, BR6. |
+| Five groups, 20 declarations from the prototype | Arrows, punctuation, brackets, Meta and Shift variants; both commands in a list run once in order; an execution-time format reports the pressing pane. BR1, BR2, BR7. |
+| Invalid and adversarial arguments | Empty/extra args, reserved names, injection text, `-`, literal `;`, quotes, `$()`, `#{...}`, trailing separators, missing and recursive files. A sentinel file must not be created at registration. BR8. |
+| Ownership and error paths | Occupied slot 100, foreign alias, changed alias, changed command, deleted line, explicit unbind, second server, simultaneous reload. Verify unrelated bindings/options byte-for-byte. BR7–BR9. |
+| Hot path and portability | Trace a burst of native actions: no helper or shell invocation after setup. `sh -n`, POSIX shell checks, minimum and latest supported tmux. Confirm with and without optional theme. BR6, BR9. |
+
+Use a real PTY for key semantics, not just `send-keys` to a pane or snapshots of `list-keys`. Record actual versions and dependencies in the README. Block release on lost/duplicate input, broken cold start, cross-server effects or unknown alias ownership.
