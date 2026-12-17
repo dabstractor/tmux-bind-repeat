@@ -1,0 +1,875 @@
+{
+  "backlog": [
+    {
+      "type": "Phase",
+      "id": "P1",
+      "title": "tmux-bind-repeat v1 — standalone plugin, isolated proof, release docs",
+      "status": "Planned",
+      "description": "Deliver the native two-binding repeat plugin exactly as PRD/SPEC define it: an isolated disposable-server PTY harness and hand-written native control, the POSIX adapter (scripts/bind-repeat.sh), the TPM entry point (bind_repeat.tmux) with alias ownership, readiness and optional file loading, behavior verification of the real product (BR1–BR9), and release hygiene/matrix/documentation. No consumer config, no personal presets, no network, no workers.",
+      "milestones": [
+        {
+          "type": "Milestone",
+          "id": "P1.M1",
+          "title": "Isolated harness and native mechanism proof",
+          "status": "Planned",
+          "description": "SPEC checklist item 1–2: build the safe harness first and prove the two-binding expansion with a hand-written native control before any product code.",
+          "tasks": [
+            {
+              "type": "Task",
+              "id": "P1.M1.T1",
+              "title": "Isolated server harness (tests/brharness.py, tests/test_isolation.py)",
+              "status": "Planned",
+              "description": "SPEC checklist item 1: build the disposable-server PTY harness before any product code.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M1.T1.S1",
+                  "title": "Workspace and fail-closed transport",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [],
+                  "prd_selectors": [
+                    "h2.6",
+                    "h2.0"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §5 ('tmux -N -S <missing>' fails with 'error connecting' and spawns nothing) and §6; plan/001_fdc5bc2c748f/architecture/harness_design.md §Safety invariant. SPEC checklist item 1 demands tests/test_isolation.py FIRST with a stubbed transport.\n2. INPUT: None (greenfield). Python 3 stdlib only; checkout under test = repository root.\n3. LOGIC: Write failing tests in tests/test_isolation.py, then tests/brharness.py. Workspace() makes a tempfile.mkdtemp dir with private HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_RUNTIME_DIR and an env whitelist (PATH=/usr/bin:/bin, LANG=C, TERM, SHELL=/bin/sh; TMUX/TMUX_PANE/TMUX_TMPDIR never present). Server(socket, tmux_bin).run(*args) raises HarnessError BEFORE any subprocess when the socket is not the owned path, is missing or is not a socket; otherwise runs [tmux, '-N', '-S', socket, *args] as an argv list (never a shell string) with the workspace env. Prove zero spawns on rejection by monkeypatching subprocess.run. Missing tmux binary -> RuntimeError at import (suite FAILS, never skips).\n4. OUTPUT: Module tests/brharness.py exporting Workspace, Server.run, HarnessError for every later test subtask.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M1.T1.S2",
+                  "title": "Server lifecycle: pinned default-shell, identity, safe teardown",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M1.T1.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.6",
+                    "h2.0"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §6 hazard 1: a probe pane launched through the user's login shell auto-attached a NESTED client to the live 'main' server because TMUX was unset. exit-empty is on by default (server exits after kill-session); #{pid} identifies the server; pane_current_command reveals what really runs.\n2. INPUT: Workspace and Server.run from P1.M1.T1.S1.\n3. LOGIC: Add Server.start(conf_lines, pane_command): write <ws>/tmux.conf ALWAYS beginning 'set -g default-shell /bin/sh' plus fixture lines; spawn 'tmux -S <ws>/s.sock -f <conf> new-session -d -x 80 -y 24 <pane_command>' (the ONLY call without -N); record pid via display-message -p '#{pid}' and #{socket_path}. Server.stop(): kill-session on the owned socket, bounded wait (<=5 s) for /proc/<pid> to vanish, else os.kill(pid, SIGTERM) on the recorded pid only — never an untargeted shutdown, never kill-server. Server.assert_pane(expected) refuses to continue when pane_current_command is not the recorder. Tests: start->stop leaves no process and no socket; a foreign socket path is rejected by run().\n4. OUTPUT: Server.start/stop/pid/socket/assert_pane used by every server-based test.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M1.T1.S3",
+                  "title": "PTY client, raw pane recorder, bounded-wait observers",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M1.T1.S2"
+                  ],
+                  "prd_selectors": [
+                    "h2.6",
+                    "h2.3",
+                    "table.0",
+                    "h2.0"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §3: real client attached via pty.fork() + os.execve('/usr/bin/tmux', ['tmux','-S',sock,'-f',conf,'-u','attach-session'], env) with TERM=xterm-256color; list-clients -F '#{client_name} #{client_key_table}' exposes the live table; show-options -gv @trace is the counter; a 'cat > file' pane in canonical mode buffers until newline, so the recorder must 'stty raw -echo' first.\n2. INPUT: Server from P1.M1.T1.S1/S2.\n3. LOGIC: Implement PtyClient(server): pty.fork(), attach with -u, wait until list-clients lists the client, send(bytes), read_until(pattern, timeout) draining the master with select, detach(). Default recorder pane command: 'stty raw -echo; cat >> <ws>/pane.bin' exposed as Server.pane_bytes(). Observers: Server.trace() (show-options -gv @trace, '' when unset), Server.tables() -> {client_name: key_table}, wait_until(predicate, timeout=5.0, interval=0.01), wait_table(name). No fixed sleeps. Tests: a root-bound key writing a marker is observed within the bounded wait; raw 'x' reaches pane.bin immediately.\n4. OUTPUT: Harness primitives consumed by P1.M1.T2 and every P1.M4 test.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M1.T1.S4",
+                  "title": "Fixture writers, keymap snapshots, product loaders",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M1.T1.S2"
+                  ],
+                  "prd_selectors": [
+                    "h2.0",
+                    "h2.6",
+                    "h2.2",
+                    "code.0",
+                    "code.1",
+                    "code.2"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/harness_design.md §Product loaders; plan/001_fdc5bc2c748f/architecture/external_deps.md TPM section: TPM executes every ROOT-level *.tmux, so fixtures are written into the private workspace as .conf files, never into the repo root. SPEC 'Deterministic acceptance fixture': alpha {a,b}, beta {d}, @trace counters, generous repeat interval set in the FIXTURE. list-keys without -T lists all tables.\n2. INPUT: Server from P1.M1.T1.S1/S2.\n3. LOGIC: Add Workspace.write_declarations(lines) -> <ws>/repeat-keys.conf; Fixture.alpha_beta() (SPEC fixture, arbitrary names only); Fixture.second_keymap() (prefix C-a, different chars/tables, a root shortcut marker); Server.snapshot() = bytes of list-keys + show-options -s command-alias + show-options -g for byte-compare; Server.load_entrypoint(recipe, checkout) implementing both README recipes: 'tpm' = run-shell '<checkout>/bind_repeat.tmux' executed through a workspace tpm_fixture.sh that mimics TPM ('$file >/dev/null 2>&1'); 'explicit' = same run-shell, then source-file <declarations> as a SEPARATE Server.run (new parse). Checkout = repo root from __file__; tests copy the repo into '<ws>/check out dir/' (spaces) and point loaders there. Tests may assert on a stub script until the product exists.\n4. OUTPUT: Fixture/snapshot/loader helpers for P1.M2–P1.M4.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                }
+              ]
+            },
+            {
+              "type": "Task",
+              "id": "P1.M1.T2",
+              "title": "Hand-written native control pair (tests/test_control.py, no product code)",
+              "status": "Planned",
+              "description": "SPEC checklist 2: use a disposable server and a pair of hand-written native bindings as the control; prove the mechanism before writing the adapter.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M1.T2.S1",
+                  "title": "Control: entry once, member repeat, nonmember delivered once",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M1.T1.S3"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.1",
+                    "h2.1/h3.0",
+                    "h2.4"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §3 (proven on 3.8a): dispatcher MUST be bound with argv '\\;' separators (a bare ';' argv executed refresh-client immediately); after 'prefix a' trace=A table=alpha; bare b -> AB; bare d -> pane 'd', table root, trace unchanged; prefix d -> ABD.\n2. INPUT: Server, PtyClient, Workspace.write_declarations, observers from P1.M1.T1.S1–S3.\n3. LOGIC: tests/test_control.py: start with fixture conf (default-shell pinned, initial-repeat-time 600, repeat-time 600, @trace ''). Hand-write pairs for alpha {a,b} and beta {d}: Server.run('bind-key','-r','-T','alpha','--','a','set-option','-ag','@trace','A') and the dispatcher with '\\;' argv elements ('switch-client','-T','alpha','\\;','send-keys','-K','\\;','refresh-client'). Attach a client; replay prefix a / b / d / a and assert trace A, AB, AB, AB and pane_bytes()==b'da', tables alpha then root after the nonmember; prefix d -> ABD. Second run: prefix C-a, other chars/tables, root M-m marker -> marker once, no pane bytes. Assert by counters and pane bytes, never by binding text.\n4. OUTPUT: The control test that P1.M4.T1.S1 and P1.M4.T3.S1 compare the product against.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M1.T2.S2",
+                  "title": "Control: expiry, initial vs repeat intervals incl. zero, root shortcut",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M1.T2.S1",
+                    "P1.M1.T1.S4"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.4"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/external_deps.md: initial-repeat-time 0 -> repeat-time used for the first key; repeat-time default 500; probe: after > interval the table returns to root and a bare member reaches the pane with no stale reset; root M-m during repeat fired once.\n2. INPUT: Control bindings from P1.M1.T2.S1; wait_table from P1.M1.T1.S3.\n3. LOGIC: Parametrize the control over (initial,repeat) in {(600,600),(0,600),(600,0),(0,0),(150,600),(600,150)} set in the FIXTURE conf: entry always executes exactly once; with repeat 0 the table is root right after the entry key and a bare member reaches the pane; otherwise a second member within the interval runs and wait_table('root') succeeds after >= the configured interval (measure elapsed within [interval, interval+margin]); after expiry a bare member reaches the pane with trace unchanged; a root shortcut during an active group fires once and resets to root. Print observed timings as test output for P1.M5.T2.S1.\n4. OUTPUT: Control expectations for BR4 consumed by P1.M4.T3.S1.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "Milestone",
+          "id": "P1.M2",
+          "title": "Config-time adapter (scripts/bind-repeat.sh)",
+          "status": "Planned",
+          "description": "Validate the five tagged alias fields and install the two native bindings with precise diagnostics; BR1, BR2, BR7, BR8.",
+          "tasks": [
+            {
+              "type": "Task",
+              "id": "P1.M2.T1",
+              "title": "Tagged-field protocol and input validation (scripts/bind-repeat.sh)",
+              "status": "Planned",
+              "description": "SPEC 'Public interface' KEY/TABLE/COMMAND rules and step 4 field protocol; BR1, BR8.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M2.T1.S1",
+                  "title": "Parse and validate the five tagged alias fields",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.6"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §4: the helper receives exactly five argv elements s<socket> k<key> t<table> c<command> x<extra>; absent and empty 4th alias arguments are indistinguishable (sentinel 'x' alone); a missing COMMAND arrives as 'c'; a nonempty extra arrives as 'xextra'. SPEC step 4: fixed prefixes, strip one char, validate each tag, exactly five.\n2. INPUT: None (new file scripts/bind-repeat.sh).\n3. LOGIC: Write failing tests in tests/test_adapter.py that run the script directly with argv and a PATH-shim tmux (logs argv to a file). Implement POSIX sh (set -u, no arrays/[[/local): parse_fields '$@' sets SOCKET KEY TABLE COMMAND EXTRA; die() prints 'tmux-bind-repeat: <problem>; expected bind-repeat KEY TABLE ...COMMAND...; <remedy>' to stderr and exits 1 on argc!=5, unknown tag prefix, empty s/k/t, empty or blank-only c, or non-empty EXTRA; never act on rejected input (shim shows zero tmux calls). Errors print KEY/TABLE and lengths only — never the COMMAND text.\n4. OUTPUT: Validated variables and die() used by P1.M2.T1.S2/S3 and P1.M2.T2.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M2.T1.S2",
+                  "title": "KEY validation and tmux-boundary escaping",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M2.T1.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.4"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §3: a literal ';' key must reach bind-key as the argv '\\;'; '--' protects dash keys; 'M-Up' passes unchanged. SPEC KEY rule: single tmux key name/char; allow arrows, modifiers, comma, dot, equals, leading '-', '['/']', quoted literal ';'; reject empty, whitespace, control/newline injection, Any, None and mouse/wheel pseudo-keys; let tmux canonicalize.\n2. INPUT: KEY and die() from P1.M2.T1.S1.\n3. LOGIC: Implement validate_key under LC_ALL=C: reject when it contains whitespace or control chars, or matches Any|None|Mouse*|BMouse*|Wheel*|*Mouse|DoubleClick*|TripleClick*|Paste? (no: keep the SPEC list) — reject exactly: 'Any', 'None', names starting with Mouse/BMouse/Wheel or ending in Mouse, DoubleClick*/TripleClick*. Produce KEY_ARG='\\;' when KEY is a lone ';', else KEY. Unit tests via the shim for every accepted class (Left, M-Up, C-x, ',', '.', '=', '-', '[', ']', ';') and rejected class.\n4. OUTPUT: KEY_ARG consumed by P1.M2.T2.S1/S2.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M2.T1.S3",
+                  "title": "TABLE and COMMAND validation; diagnostic format",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M2.T1.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.4",
+                    "h2.5",
+                    "table.1",
+                    "code.3"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md G16 and plan/001_fdc5bc2c748f/architecture/system_context.md §4. SPEC TABLE rule ^[A-Za-z0-9_][A-Za-z0-9_-]*$ (case-sensitive, deterministic locale); reserve root, prefix, copy-mode, copy-mode-vi, view-mode and the effective default key table (show-options -gv key-table); TABLE is the only user field interpolated into the dispatcher, so validate it first. Diagnostics: prefix 'tmux-bind-repeat:', name the offending key/table, give syntax and remedy, never echo full command text.\n2. INPUT: TABLE, COMMAND, SOCKET, die() from P1.M2.T1.S1.\n3. LOGIC: Implement validate_table (LC_ALL=C grep -E of the regex; reject reserved names; reject the value of key-table read via tmux -N -S \"$SOCKET\" show-options -gv key-table — shim-provided in unit tests) and validate_command (nonblank, single argument). Finalize die(): stderr, exit 1, no stdout on success. Unit tests for every message. Then update README.md troubleshooting table with a 'Bad declaration' row and the KEY/TABLE rules paragraph (the release rewrite in P1.M5.T3.S1 consolidates).\n4. OUTPUT: Validated TABLE and COMMAND for P1.M2.T2.\n5. DOCS: [Mode A] README.md: add the KEY/TABLE/COMMAND rules paragraph and a troubleshooting row for rejected declarations (symptom: 'tmux-bind-repeat:' message; check: key/table rules, reserved names)."
+                }
+              ]
+            },
+            {
+              "type": "Task",
+              "id": "P1.M2.T2",
+              "title": "Install the two native bindings",
+              "status": "Planned",
+              "description": "SPEC 'The two bindings': group member first, prefix dispatcher second; BR2, BR5, BR7.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M2.T2.S1",
+                  "title": "Group binding: bind-key -r -T TABLE -- KEY COMMAND",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M2.T1.S2",
+                    "P1.M2.T1.S3"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.6"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §3: bind-key ... -- KEY works on 3.8a; SPEC: install the group binding FIRST with bind-key -r -T \"$table\" -- \"$key\" \"$command\" as arguments to tmux, not reparsed shell text.\n2. INPUT: Validated SOCKET, KEY_ARG, TABLE, COMMAND from P1.M2.T1.S1–S3.\n3. LOGIC: Implement: tmux -N -S \"$SOCKET\" bind-key -r -T \"$TABLE\" -- \"$KEY_ARG\" \"$COMMAND\" — COMMAND is ONE argument containing the user's tmux command list; never split it. Capture stderr; on failure die() quoting tmux's message with key/table and remedy. Verify with list-keys -1 -T \"$TABLE\" \"$KEY_ARG\". Tests: shim records argv exactly ('--' present, literal '\\;'); on a private server (P1.M1.T1) a two-command COMMAND 'set-option -ag @trace A; display-message hi' and a trailing-separator COMMAND both appear intact in list-keys; re-running replaces the entry; unrelated entries in the same table are untouched.\n4. OUTPUT: Installed (TABLE, KEY) member binding for P1.M2.T2.S2.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M2.T2.S2",
+                  "title": "Prefix dispatcher with escaped separators and partial-failure reporting",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M2.T2.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.4",
+                    "h2.5",
+                    "table.1",
+                    "code.3"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §3: separators must be argv '\\;' (bare ';' executed refresh-client immediately); send-keys -K with no keys re-dispatches the triggering key in the new table; switch-client -T returns to root after the next key unless the binding is -r. SPEC: dispatcher = fixed native list plus validated table, never -r, no duplicate COMMAND, no send-keys to the pane, no timer.\n2. INPUT: Group binding from P1.M2.T2.S1; KEY_ARG, TABLE, die().\n3. LOGIC: Implement: tmux -N -S \"$SOCKET\" bind-key -T prefix -- \"$KEY_ARG\" switch-client -T \"$TABLE\" '\\;' send-keys -K '\\;' refresh-client. On failure report the precise partial change ('group binding for KEY installed; prefix dispatcher failed: <tmux msg>') and the exact remedy (unbind-key -q -T \"$TABLE\" \"$KEY\"; re-run) — never silently unbind. Verify via list-keys -1 -T prefix \"$KEY_ARG\". Tests (shim argv + private-server PTY): entry runs COMMAND exactly once, client table becomes TABLE, a second member repeats. Then add the README troubleshooting row 'Prefix does the old thing' referencing list-keys -T prefix <KEY> and list-keys -T <TABLE> <KEY>.\n4. OUTPUT: Complete pair for one declaration; consumed by P1.M2.T2.S3 and every P1.M4 test.\n5. DOCS: [Mode A] README.md troubleshooting table: row 'Prefix does the old thing' (inspect both list-keys entries; another config may bind later)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M2.T2.S3",
+                  "title": "Reload, replacement and collision semantics",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M2.T2.S2",
+                    "P1.M1.T1.S4"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.4",
+                    "h2.2",
+                    "code.0",
+                    "code.1",
+                    "code.2"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md and SPEC 'Reload and removal': unchanged reload -> same two bindings; a declaration replaces only (TABLE, KEY) and prefix KEY; last bind wins; moving a key to another group leaves the old entry; no registry.\n2. INPUT: Adapter from P1.M2.T2.S2 (invoke directly for now: sh scripts/bind-repeat.sh s<sock> k.. t.. c.. x; the alias arrives in P1.M3); snapshots from P1.M1.T1.S4.\n3. LOGIC: tests/test_adapter.py integration on a private server: snapshot -> declare 3 keys -> diff is exactly 6 bind-key lines; re-declare unchanged x3 -> snapshot identical; change COMMAND -> only that pair differs; declare key X in table A then table B -> prefix X points to B and 'A X' remains (documented, not fixed); unrelated alias/binding/option byte-identical; an explicit later bind-key by the user wins until re-declared.\n4. OUTPUT: BR7 evidence at adapter level, reused by P1.M4.T2.S1.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "Milestone",
+          "id": "P1.M3",
+          "title": "Entry point (bind_repeat.tmux): registration, ownership, file loading",
+          "status": "Planned",
+          "description": "SPEC steps 1–5: fail-closed context, capability gate, alias slot/ownership, readiness, optional synchronous declarations file, TPM packaging.",
+          "tasks": [
+            {
+              "type": "Task",
+              "id": "P1.M3.T1",
+              "title": "Execution context and capability gate (bind_repeat.tmux)",
+              "status": "Planned",
+              "description": "SPEC 'Registration and parse order' steps 1–2: resolve dir and socket, fail closed, gate on tmux version/capabilities before editing anything.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M3.T1.S1",
+                  "title": "Resolve plugin directory and invoking socket; fail closed",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.2",
+                    "code.0",
+                    "code.1",
+                    "code.2",
+                    "h2.5",
+                    "table.1",
+                    "code.3",
+                    "h2.6"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §5: run-shell exports TMUX=<socket>,<pid>,<n> and TPM executes bind_repeat.tmux with output discarded inside such a job. SPEC step 1: resolve the plugin directory from the executable (not PWD/HOME/TPM default); use the invoking server's socket with explicit 'tmux -N -S \"$socket\"'; never retry against a default server.\n2. INPUT: None (new file bind_repeat.tmux).\n3. LOGIC: Write failing tests in tests/test_registration.py (private server from P1.M1.T1): emulate TPM with run-shell '<checkout>/bind_repeat.tmux' where the checkout is copied to a path WITH spaces. The script (#!/bin/sh) computes PLUGIN_DIR from $0 (CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd -P) and SOCKET=${TMUX%%,*}; if $TMUX is unset/empty or lacks the comma triple -> 'tmux-bind-repeat: no tmux server context (TMUX is unset); load this file with TPM or run-shell' on stderr, exit 1, BEFORE any tmux call (PATH-shim proves zero calls). Define t() { \"$TMUX_BIN\" -N -S \"$SOCKET\" \"$@\"; } for every later step. Test direct execution with env -u TMUX. Then add the README note that bind_repeat.tmux is loaded by TPM or run-shell (not source-file) and why.\n4. OUTPUT: PLUGIN_DIR, SOCKET and t() in bind_repeat.tmux for P1.M3.T1.S2 onward.\n5. DOCS: [Mode A] README.md install section: state the loader must be TPM or run-shell (needs $TMUX), never source-file."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M3.T1.S2",
+                  "title": "Version floor and capability gate",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M3.T1.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.6",
+                    "h2.2",
+                    "code.0",
+                    "code.1",
+                    "code.2"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md G3/G4 and plan/001_fdc5bc2c748f/architecture/external_deps.md capability floor: 'tmux -V' -> 'tmux 3.8a'; compare integer tuples against MIN_SUPPORTED='3.8'; safe context-free checks only (client -N works, show-options -s command-alias works, display-message -p '#{q:x}' yields quoted output, run-shell 'test \"#{1}\" = x' x succeeds, proving argument ... + #{N}); -K/switch-client -T semantics are proven by the matrix, never probed with live keys. No float version sorts.\n2. INPUT: t() and SOCKET from P1.M3.T1.S1.\n3. LOGIC: Implement check_capabilities: parse major/minor with sed (strip letter suffix), integer tuple compare; fail with 'tmux-bind-repeat: tmux X.Y is not supported (need >= $MIN_SUPPORTED)' plus display-message; run each safe check with a precise failure message; abort BEFORE any set-option/bind-key. Tests: PATH-shim returning 'tmux 3.4' -> exit 1 with zero mutating calls; shim returning '3.9' and '3.10' -> pass (tuple compare, 3.10 > 3.8); real 3.8a server passes. Seed the README 'Supported tmux' paragraph with MIN_SUPPORTED (matrix filled by P1.M5.T2.S1).\n4. OUTPUT: check_capabilities and MIN_SUPPORTED consumed by P1.M3.T2.\n5. DOCS: [Mode A] README.md: 'Supported tmux' paragraph seeded with the floor; matrix table filled later by P1.M5.T2.S1."
+                }
+              ]
+            },
+            {
+              "type": "Task",
+              "id": "P1.M3.T2",
+              "title": "Alias ownership and slot management",
+              "status": "Planned",
+              "description": "SPEC step 3: read the command-alias array by index, claim a free slot, record ownership in @_bind_repeat_*, treat foreign/changed/ambiguous as errors; BR7, BR8.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M3.T2.S1",
+                  "title": "Scan and classify the command-alias array by exact name",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M3.T1.S2"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.6",
+                    "h2.5",
+                    "table.1",
+                    "code.3"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §4: show-options -s command-alias prints 'command-alias[N] \"tmux-quoted value\"'; the raw value comes from show-options -sv \"command-alias[N]\". plan/001_fdc5bc2c748f/architecture/spec_gaps.md G9: ownership = name 'bind-repeat' AND raw value == @_bind_repeat_alias; match the complete name, never a substring.\n2. INPUT: t() from P1.M3.T1.S1; gate from P1.M3.T1.S2.\n3. LOGIC: Implement scan_alias (POSIX sh, space-separated index list, no arrays): iterate show-options -s command-alias, read raw values with show-options -sv, classify ALIAS_STATE=none|owned|foreign|ambiguous using show-options -gv @_bind_repeat_alias and @_bind_repeat_slot; compute FREE_INDEX = lowest N >= 1 absent from the array. Tests: empty array -> none, free 1; foreign 'bind-repeat=display-message nope' at [5] plus unrelated aliases at [1],[3] -> foreign with no mutation; two 'bind-repeat=' entries -> ambiguous; matching record -> owned with the recorded index.\n4. OUTPUT: ALIAS_STATE, ALIAS_INDEX, FREE_INDEX for P1.M3.T2.S2.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M3.T2.S2",
+                  "title": "Encode helper path; claim slot; write alias and ownership metadata",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M3.T2.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.6"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md G5/G6 and plan/001_fdc5bc2c748f/architecture/system_context.md §4: alias value run-shell -E \"sh '<abs helper>' s#{q:socket_path} k#{q:1} t#{q:2} c#{q:3} x#{q:4}\"; #{q:N} shell-quotes each alias argument; -E = stderr to stdout; run-shell without -b is synchronous and shows helper output/exit status in view mode. Reject helper paths containing a single quote or CR/LF.\n2. INPUT: ALIAS_STATE/ALIAS_INDEX/FREE_INDEX from P1.M3.T2.S1; PLUGIN_DIR from P1.M3.T1.S1; adapter from P1.M2.T2.S2.\n3. LOGIC: Implement write_alias: ALIAS_VALUE with the absolute $PLUGIN_DIR/scripts/bind-repeat.sh single-quoted inside the tmux double-quoted string; keep #{q:...} literal (single-quote the whole value when passing to set-option). none -> set-option -s \"command-alias[$FREE_INDEX]\" \"$ALIAS_VALUE\" and @_bind_repeat_slot; owned -> rewrite in place only if the value differs; foreign/ambiguous -> die 'tmux-bind-repeat: command alias bind-repeat is owned by another configuration; remove it or rename yours' plus display-message, skip the file. Confirm with show-options -sv \"command-alias[$N]\" == ALIAS_VALUE; store @_bind_repeat_alias. Tests: checkout paths with spaces, #, ; and backslash install intact; a path where $ is followed by a name character is rejected with a clear error (spec_gaps.md G17) while other $ stay literal; run the alias once under default-shell /usr/bin/zsh (G18) and assert the five fields arrive intact; unrelated aliases untouched byte-for-byte.\n4. OUTPUT: Installed alias and metadata for P1.M3.T2.S3.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M3.T2.S3",
+                  "title": "Readiness option and concurrent-initializer safety",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M3.T2.S2"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.5",
+                    "table.1",
+                    "code.3",
+                    "h2.6"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md G1: @bind-repeat-ready = 1 ONLY when the alias is usable; set right after confirmation and BEFORE sourcing the file; file errors never clear it. G9: issue compare+set as one tmux command list so a competing registration cannot silently disappear.\n2. INPUT: Alias and metadata from P1.M3.T2.S2.\n3. LOGIC: Implement confirm_alias (raw value equality) then set @bind-repeat-ready 1 in the SAME tmux command list as the alias write (set-option -s ... \\; set-option -g @_bind_repeat_alias ... \\; set-option -g @bind-repeat-ready 1); on failure set-option -gu @bind-repeat-ready. Keep scan+write idempotent (owned -> same value). Test: two simultaneous run-shell loads -> exactly one 'bind-repeat=' entry, one slot, ready 1 (no sleeps). Then add the README public-interface row for @bind-repeat-ready (what it signals and does not).\n4. OUTPUT: Readiness semantics consumed by P1.M3.T3 and asserted in P1.M4.T2.S3.\n5. DOCS: [Mode A] README.md public interface: @bind-repeat-ready row (signals registration, not file success)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M3.T2.S4",
+                  "title": "Reload idempotence, foreign and changed alias handling",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M3.T2.S3"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.5",
+                    "table.1",
+                    "code.3",
+                    "h2.4"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md and SPEC 'Ownership and error paths' fixture: occupied candidate slot, foreign alias, changed alias, second server, simultaneous reload; unrelated bindings/options byte-for-byte.\n2. INPUT: Entry point through P1.M3.T2.S3; snapshots from P1.M1.T1.S4.\n3. LOGIC: tests/test_registration.py: load x3 -> exactly one 'bind-repeat=' entry at the same index, @bind-repeat-ready 1, keymap snapshot identical; pre-existing unrelated alias at the would-be free slot -> next free slot chosen, unrelated untouched; manually change the alias value after a load -> next load reports 'changed', preserves it, does not re-slot and clears readiness; two private servers loaded from one checkout -> independent alias/slot, no cross effect.\n4. OUTPUT: BR7/BR8 evidence at registration level.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                }
+              ]
+            },
+            {
+              "type": "Task",
+              "id": "P1.M3.T3",
+              "title": "Optional declarations file loading and readiness",
+              "status": "Planned",
+              "description": "SPEC step 5 and 'Public interface' @bind-repeat-file: read once, validate, source synchronously in a new parse with a recursion guard; propagate errors; BR1, BR8.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M3.T3.S1",
+                  "title": "Read and validate @bind-repeat-file",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M3.T2.S3"
+                  ],
+                  "prd_selectors": [
+                    "h2.2",
+                    "code.0",
+                    "code.1",
+                    "code.2",
+                    "h2.3",
+                    "table.0",
+                    "h2.5",
+                    "table.1",
+                    "code.3"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md G10 and SPEC: read once per invocation; empty/unset -> alias only; otherwise an absolute, readable file; no glob expansion or list splitting; PRD: 'Use an absolute path after tmux expands $HOME'; a missing file names the path and leaves the alias usable.\n2. INPUT: Ready alias from P1.M3.T2.S3; t().\n3. LOGIC: Implement load_file: FILE=$(t show-options -gv @bind-repeat-file); empty -> return 0; reject relative paths and any of * ? [ with 'tmux-bind-repeat: @bind-repeat-file must be an absolute path without glob characters: $FILE' (alias and readiness untouched); require -f and -r, else die naming the path with a remedy. No source-file attempt on invalid input. Tests per branch. Then add the README paragraph explaining @bind-repeat-file (optional, absolute path, lets TPM be the last line).\n4. OUTPUT: Validated FILE for P1.M3.T3.S2.\n5. DOCS: [Mode A] README.md install section: @bind-repeat-file paragraph."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M3.T3.S2",
+                  "title": "Synchronous source-file with recursion guard and error propagation",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M3.T3.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.2",
+                    "code.0",
+                    "code.1",
+                    "code.2",
+                    "h2.3",
+                    "table.0",
+                    "h2.5",
+                    "table.1",
+                    "code.3",
+                    "h2.4"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md G11 and SPEC step 5: source the one literal file synchronously in a NEW parse using tmux arguments (never a constructed shell command, never run-shell -b); guard recursive sourcing; propagate errors with path/line; an invalid file does not uninstall the alias. PRD 'Why not inline?': tmux expands aliases while parsing.\n2. INPUT: FILE from P1.M3.T3.S1; alias from P1.M3.T2.S3; adapter from P1.M2.T2.S2.\n3. LOGIC: Implement: t set-option -g @_bind_repeat_sourcing 1; ERR=$(t source-file \"$FILE\" 2>&1); always t set-option -gu @_bind_repeat_sourcing; on non-zero rc die 'tmux-bind-repeat: failed to source $FILE: <first error line>' plus display-message, exit 1, alias untouched. Recursion guard at script start: @_bind_repeat_sourcing == 1 -> die 'declarations file must not load the plugin or TPM'. Never eval, never sh -c with the path. Tests: valid fixture -> bindings exist, ready still 1; one bad line among good -> good entries installed, error names path and tmux line info; a file that runs the plugin -> recursion error, no second alias.\n4. OUTPUT: Full registration+load flow for P1.M3.T3.S3 and P1.M3.T4.S1.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M3.T3.S3",
+                  "title": "File-failure semantics and TPM-visible diagnostics",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M3.T3.S2"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.5",
+                    "table.1",
+                    "code.3",
+                    "h2.6"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md G1/G12; TPM discards stdout/stderr so failures must also appear as a tmux message. SPEC Diagnostics: missing file names the path and leaves the alias usable; a bad declaration gets no prefix dispatcher and unrelated entries stay valid.\n2. INPUT: Flow from P1.M3.T3.S2; PtyClient.read_until from P1.M1.T1.S3.\n3. LOGIC: tests/test_registration.py: TPM-like load with a missing file -> alias present, ready 1, stderr names the path; malformed declarations -> valid entries installed, the invalid entry has NO group binding and NO dispatcher, and the client output contains 'tmux-bind-repeat:' within a bounded wait (view-mode output or display-message); exit status: non-zero when the file failed, alias and readiness intact. Then add README troubleshooting rows: 'unknown command: bind-repeat' and 'Group remains after editing'.\n4. OUTPUT: BR8 evidence; README rows finalized in P1.M5.T3.S1.\n5. DOCS: [Mode A] README.md troubleshooting table: rows for 'unknown command: bind-repeat' (separate the file; check show-options -s command-alias) and 'Group remains after editing' (unbind both entries; never clear a shared table)."
+                }
+              ]
+            },
+            {
+              "type": "Task",
+              "id": "P1.M3.T4",
+              "title": "Executable packaging for TPM and run-shell loading",
+              "status": "Planned",
+              "description": "SPEC 'Architecture' table: bind_repeat.tmux is the sole executable TPM entry point; checklist 2: both scripts pass sh -n with no Bash extensions.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M3.T4.S1",
+                  "title": "POSIX entry script orchestration, output discipline, double-load guard",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M3.T3.S3",
+                    "P1.M2.T2.S2"
+                  ],
+                  "prd_selectors": [
+                    "h2.2",
+                    "code.0",
+                    "code.1",
+                    "code.2",
+                    "h2.3",
+                    "table.0",
+                    "h2.6"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/external_deps.md TPM section: TPM globs $plugin_path*.tmux and executes each with output discarded; the non-TPM recipe run-shell '<path>/bind_repeat.tmux' executes the same file through /bin/sh; PRD: no Python, Bash, TPM or statusline required by the plugin.\n2. INPUT: All entry-point pieces from P1.M3.T1–T3; adapter from P1.M2.T2.S2; loaders from P1.M1.T1.S4.\n3. LOGIC: Assemble bind_repeat.tmux as one flow: recursion guard -> resolve dir/socket -> capability gate -> scan -> write alias -> confirm/ready -> file. #!/bin/sh first line, chmod +x, zero stdout on success, errors on stderr AND display-message (only when SOCKET is known), every tmux call through t(). Tests: sh -n on both scripts; shellcheck -s sh clean on both; ls <checkout>/*.tmux lists exactly one file; TPM-like load from a checkout path with spaces; empty HOME; double load -> one alias. Verify the README recipes against the real scripts.\n4. OUTPUT: Shippable bind_repeat.tmux and scripts/bind-repeat.sh for every P1.M4 test.\n5. DOCS: [Mode A] README.md install recipes (TPM and non-TPM) verified against the real scripts."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "Milestone",
+          "id": "P1.M4",
+          "title": "Behavioral verification of the real product",
+          "status": "Planned",
+          "description": "SPEC checklist 3: tests/test_input.py and tests/test_registration.py prove BR1–BR9 against a real client and a native control.",
+          "tasks": [
+            {
+              "type": "Task",
+              "id": "P1.M4.T1",
+              "title": "Input semantics through a real client (tests/test_input.py)",
+              "status": "Planned",
+              "description": "SPEC 'Input and lifetime model' and fixtures 'Real PTY, two clients' / 'PTY + normal text ...'; BR2, BR3, BR5, BR6.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M4.T1.S1",
+                  "title": "Two groups, two clients: entry, direction change, nonmember, pane delivery",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M3.T4.S1",
+                    "P1.M1.T2.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.1",
+                    "h2.1/h3.0",
+                    "h2.4"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §3: entry executes exactly once via the -K redispatch, members repeat, a nonmember resets to root and reaches the pane once, no cross-group entry. PRD BR2: switching direction works on the second key; every press runs exactly once.\n2. INPUT: Product from P1.M3.T4.S1; control expectations from P1.M1.T2.S1; observers from P1.M1.T1.S3.\n3. LOGIC: tests/test_input.py: load via the explicit recipe with the alpha/beta fixture; attach TWO clients; replay prefix a / b / d / a and assert the trace sequence and pane_bytes(); second fixture with real resize commands (Left/Right and ,/.) on a split window -> assert pane_width/pane_height change exactly once per press (display -p '#{pane_width}'), verifying the TARGET PANE, not binding text; alternate direction and step size without another prefix; two clients: a group active on client A never fires for client B.\n4. OUTPUT: BR2/BR3 evidence for the README 'Try it' section.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M4.T1.S2",
+                  "title": "Native prefix, custom root-to-prefix dispatcher, prefix during repeat, copy mode",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M4.T1.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.4",
+                    "h2.5",
+                    "table.1",
+                    "code.3"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md and SPEC input model: 'Normal -> user's prefix: tmux or the user's dispatcher enters prefix; plugin does nothing yet'. man 3.8a: switch-client -T prefix makes the NEXT key look up in prefix. PRD BR5: no hardcoded prefix; never rewrite the user's leader logic; document re-entry constraints per tested version.\n2. INPUT: Product and fixtures from P1.M4.T1.S1; Fixture.second_keymap() (prefix C-a, root M-m marker) from P1.M1.T1.S4.\n3. LOGIC: Run the same keystroke script with (a) native prefix C-a and (b) prefix None plus a USER-owned root leader 'bind-key -T root M-m switch-client -T prefix' (no -K; the leader is not a member): leader then a -> trace A, table alpha; bare b -> AB. Pressing the prefix during an active group -> the next key is looked up in prefix (native) and a bare member afterwards does not fire; paste and a Unicode char reach the pane once; a member COMMAND 'copy-mode' -> table copy-mode, a bare member does not fire, q returns to root. Also attach one read-only client (attach -r): document that send-keys -K errors after switch-client -T ran and the client recovers on the next key (spec_gaps.md G19), and note the Tubular case (G20). Then add the README paragraph with this user-owned root-leader example.\n4. OUTPUT: BR5 evidence and the per-version re-entry notes for README.\n5. DOCS: [Mode A] README.md: custom root leader example (user-owned, switch-client -T prefix) with the tested constraint."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M4.T1.S3",
+                  "title": "Table name verbatim without a theme (synthetic status line)",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M4.T1.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.5",
+                    "table.1",
+                    "code.3"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md and PRD BR6: use the table name verbatim so statuslines can style it; #{client_key_table} exposes the live table; Tubular reads @tubular_tables; the plugin must never touch @tubular_*.\n2. INPUT: Product and fixtures from P1.M4.T1.S1; PtyClient.read_until.\n3. LOGIC: Set a synthetic status line (status-format[0] '[#{client_key_table}]') plus inert @tubular_tables/@tubular_alpha_color options as text only; assert the rendered status contains 'alpha' verbatim on entry (read_until within a bounded wait), 'root' again after timeout (bounded wait past repeat-time) and after early exit via a nonmember; the snapshot diff shows no @tubular_* written by the plugin. Then add the README Tubular snippet (register the table before loading Tubular; append, do not replace).\n4. OUTPUT: BR6 evidence.\n5. DOCS: [Mode A] README.md: optional Tubular snippet with the ordering note."
+                }
+              ]
+            },
+            {
+              "type": "Task",
+              "id": "P1.M4.T2",
+              "title": "Registration, reload, errors and isolation (tests/test_registration.py)",
+              "status": "Planned",
+              "description": "SPEC fixtures 'Empty config', 'Invalid and adversarial arguments', 'Ownership and error paths', 'Hot path and portability'; BR1, BR7, BR8, BR9.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M4.T2.S1",
+                  "title": "Cold start via both recipes, nondefault path with spaces, keymap snapshot",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M3.T4.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.2",
+                    "code.0",
+                    "code.1",
+                    "code.2",
+                    "h2.0",
+                    "h2.6"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/external_deps.md TPM section and PRD §2: TPM executes the entry file with output discarded; @bind-repeat-file lets TPM be the last line; PRD boundary: registering the plugin alone binds nothing.\n2. INPUT: Product from P1.M3.T4.S1; loaders/snapshots from P1.M1.T1.S4.\n3. LOGIC: tests/test_registration.py: (1) register only, no declarations -> keymap snapshot identical to pre-install; (2) TPM-like load with @bind-repeat-file -> bindings byte-identical to the explicit recipe; (3) checkout at a nondefault path WITH spaces and an empty HOME -> loads, writes nothing under HOME (tree snapshot identical); (4) exactly one 'bind-repeat=' alias entry; (5) through the real parser: bind-repeat M-Up layout-repeat previous-layout (unquoted) and bind-repeat M-n move-repeat 'swap-window -t +1; select-window -t +1' -> list-keys -T layout-repeat M-Up / -T move-repeat M-n show the commands and the prefix dispatchers exist.\n4. OUTPUT: BR1/BR7/BR9 cold-start evidence.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M4.T2.S2",
+                  "title": "Invalid and adversarial input including foreign alias and sentinel guard",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M4.T2.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.4",
+                    "h2.5",
+                    "table.1",
+                    "code.3"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §4: a nonempty 4th argument arrives as 'xextra'; a missing COMMAND as 'c'. SPEC 'Invalid and adversarial arguments': empty/extra args, reserved names, injection text, '-', literal ';', quotes, $(), #{...}, trailing separators, missing and recursive files; a sentinel file must never be created at registration.\n2. INPUT: Product from P1.M4.T2.S1; alias protocol from P1.M3.T2.\n3. LOGIC: For each bad declaration write a declarations file with that single line plus one valid line and source it through the real alias; assert: no prefix dispatcher and no group binding for the bad key, the valid line installed, client output contains 'tmux-bind-repeat:', no sentinel file created, unrelated state byte-identical. Matrix: empty key; empty table; root/prefix/copy-mode-vi tables; Any; empty COMMAND; nonempty 4th argument; explicit empty 4th (documented limit: treated as absent, pair identical to the 3-field pair); '$(touch sentinel)' inside COMMAND; leading '-'; literal ';' key (list-keys -1 -T semi ';'); trailing-separator COMMAND; a pre-existing foreign bind-repeat alias (from P1.M3.T2.S1).\n4. OUTPUT: BR8 evidence.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M4.T2.S3",
+                  "title": "Ownership/error paths, two servers, concurrency, hot-path trace",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M4.T2.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.6"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §3/§5: the hot path is pure native tmux; PRD maintainer measure: zero external commands per keypress, zero workers; run-shell exports TMUX; #{pid} identifies the server.\n2. INPUT: Product from P1.M4.T2.S1; loaders from P1.M1.T1.S4.\n3. LOGIC: tests/test_registration.py: (a) two private servers loaded from one checkout -> independent alias/slot/readiness, no cross effect; (b) simultaneous loads on one server -> one alias, one slot, ready 1; (c) hot path: PATH-shim 'sh' logging every exec (the alias invokes 'sh helper'); after setup drive a 20-key burst (prefix + members + nonmembers) -> zero log lines; no process whose cmdline contains the checkout path remains (scan /proc); (d) the SPEC removal snippet (unbind-key -q -T TABLE KEY; unbind-key -q -T prefix KEY) leaves only alias/metadata; (e) set-option -su 'command-alias[N]' plus set-option -gu on @_bind_repeat_alias/@_bind_repeat_slot/@bind-repeat-ready fully uninstalls — this is the text README must publish.\n4. OUTPUT: BR9 evidence and the validated unbind/uninstall recipe for P1.M5.T3.S1.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                }
+              ]
+            },
+            {
+              "type": "Task",
+              "id": "P1.M4.T3",
+              "title": "Native control comparison for repeat timing (BR4)",
+              "status": "Planned",
+              "description": "SPEC fixture 'Native control pair vs generated pair': vary delays incl. zero; observe table before/after timeout with bounded waits; no stale reset of a newer table.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M4.T3.S1",
+                  "title": "Generated pair vs hand-written pair across delays; timeout; no stale reset",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M4.T1.S1",
+                    "P1.M1.T2.S2"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.4"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/external_deps.md: initial-repeat-time 0 -> repeat-time for the first key; repeat-time 0 disables repeat; probe: expiry returns to root with no stale reset. Control parametrization from P1.M1.T2.S2.\n2. INPUT: Product from P1.M4.T1.S1; control tests from P1.M1.T2.S2.\n3. LOGIC: For each (initial, repeat) pair run the SAME keystroke script twice on fresh servers: hand-written control pair vs product-generated pair; assert identical trace sequences, identical pane bytes and table transitions with elapsed within [interval, interval+margin]. Stale-reset check: prefix a -> wait past the interval -> prefix d -> immediately bare b (member of alpha) -> b reaches the pane (beta active; the older alpha is never restored). Include repeat-time 0 and initial-repeat-time 0. Record timings as test output for P1.M5.T2.S1.\n4. OUTPUT: BR4 evidence and the timing table consumed by P1.M5.T2.S1.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "Milestone",
+          "id": "P1.M5",
+          "title": "Release: hygiene gate, version/OS matrix, documentation",
+          "status": "Planned",
+          "description": "PRD §6: one-command suite, evidence-based supported matrix, release README/CHANGELOG/LICENSE, final changeset-level doc sync.",
+          "tasks": [
+            {
+              "type": "Task",
+              "id": "P1.M5.T1",
+              "title": "Release hygiene gate",
+              "status": "Planned",
+              "description": "SPEC checklist 3/4: one command from the repo root; missing tmux/PTY is a failure, not a skip; POSIX shell only.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M5.T1.S1",
+                  "title": "Single-command suite, fail-not-skip, POSIX checks",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M4.T1.S2",
+                    "P1.M4.T2.S3",
+                    "P1.M4.T3.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.6",
+                    "h2.0"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/harness_design.md: 'python3 -B -m unittest discover -s tests -p test_*.py -v'; missing capability fails; no network, submodules, user config, TPM or theme; shellcheck is available on this host.\n2. INPUT: Complete suite and scripts from P1.M1–P1.M4.\n3. LOGIC: Add tests/test_release.py: runs sh -n on bind_repeat.tmux and scripts/bind-repeat.sh; FAILS when shellcheck is missing or reports findings under -s sh; greps tests/ for urllib/http/socket.AF_INET (forbidden: no network) and the two runtime scripts for bc/jq/python; asserts the repo root contains exactly one *.tmux (bind_repeat.tmux); asserts the full discovery run (subprocess) reports zero skipped tests. Run the single command on a fresh clone copy at a path with spaces.\n4. OUTPUT: A green run of the single command on a fresh clone; the gate used by P1.M5.T2.S1.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only)."
+                }
+              ]
+            },
+            {
+              "type": "Task",
+              "id": "P1.M5.T2",
+              "title": "Supported-version and OS matrix",
+              "status": "Planned",
+              "description": "PRD §2: support for earlier releases must be demonstrated, not inferred; SPEC checklist 4: capture tmux version, OS, command, counts, failures/skips and native differences.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M5.T2.S1",
+                  "title": "Run the matrix on available tmux versions and capture evidence",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M5.T1.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.3",
+                    "table.0",
+                    "h2.2",
+                    "code.0",
+                    "code.1",
+                    "code.2",
+                    "h2.6"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md G3: only tmux 3.8a is installed; 'support for earlier releases must be demonstrated, not inferred'; timings recorded by P1.M4.T3.S1; OS = Arch Linux (uname -srm).\n2. INPUT: Green gate from P1.M5.T1.S1; timing observations from P1.M4.T3.S1 and P1.M1.T2.S2.\n3. LOGIC: Implement tests/run_matrix.py (stdlib, not a test_* module): for each binary in env BR_TMUX_BINARIES (space-separated; default shutil.which('tmux')) run the discovery command in a subprocess with BR_TMUX=<binary> (tests/brharness.py gains BR_TMUX support with its own unit test), from a copy of the checkout at a path with spaces; collect tmux -V, uname -srm, the exact command, test/failure/error/skip counts from the unittest summary, and native-difference notes printed by tests; print a Markdown table. Execute it for every tmux binary obtainable offline (older builds only if buildable from a vendored tarball without network); record the 3.8a row. Lower MIN_SUPPORTED only with a passing run on that version, and never below 3.8 for the dispatcher (send-keys -K dispatch changed in 3.8; spec_gaps.md G21) — the README must state that <=3.7 is unsupported even if list-keys looks right.\n4. OUTPUT: Markdown evidence table for README; MIN_SUPPORTED confirmed or lowered with evidence.\n5. DOCS: [Mode A] README.md 'Supported tmux / OS' section populated from the report (verified versions only)."
+                }
+              ]
+            },
+            {
+              "type": "Task",
+              "id": "P1.M5.T3",
+              "title": "Release documentation (README, CHANGELOG, LICENSE)",
+              "status": "Planned",
+              "description": "PRD §6.3: working README recipes, supported matrix, limitations, upgrade and unbind steps, changelog and license; design-stage banners removed only with runnable code and passing isolated tests.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M5.T3.S1",
+                  "title": "README release rewrite",
+                  "status": "Planned",
+                  "story_points": 2,
+                  "dependencies": [
+                    "P1.M5.T2.S1",
+                    "P1.M3.T3.S3",
+                    "P1.M2.T1.S3",
+                    "P1.M4.T1.S2",
+                    "P1.M4.T2.S3"
+                  ],
+                  "prd_selectors": [
+                    "h2.2",
+                    "code.0",
+                    "code.1",
+                    "code.2",
+                    "h2.5",
+                    "table.1",
+                    "code.3",
+                    "h2.6",
+                    "h2.0",
+                    "h2.4"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md (G1 arity/readiness limits, G7 loader requirements) and PRD §2 (the literal README target), §5 troubleshooting, §6.3.\n2. INPUT: Mode-A README fragments from P1.M2.T1.S3, P1.M2.T2.S2, P1.M3.T1.S1, P1.M3.T1.S2, P1.M3.T2.S3, P1.M3.T3.S1, P1.M3.T3.S3, P1.M3.T4.S1, P1.M4.T1.S2, P1.M4.T1.S3; matrix report from P1.M5.T2.S1; uninstall recipe validated by P1.M4.T2.S3.\n3. LOGIC: Rewrite README.md from 'Design stage' to the release README: PRD §2 recipes verbatim in structure (TPM lines before the runner; non-TPM run-shell + source-file; choose ONE method); declarations examples (resize/move/layout groups); 'Try it'; 'Why not inline?'; public interface table (bind-repeat, @bind-repeat-file, @bind-repeat-ready); KEY/TABLE/COMMAND rules incl. the empty-argument arity limit and readiness semantics; Tubular snippet; troubleshooting table; supported matrix from the report; limitations (native lifetime, deletion is not an unbind, moving a key leaves the old entry, no root Any/paste interception, per-version root-leader notes); upgrade; uninstall (remove declarations source + loader, then set-option -su 'command-alias[INDEX]' and -gu on owned options). Never recommend unbind -a, clearing the alias array or killing a server.\n4. OUTPUT: Release README.md.\n5. DOCS: none — this subtask IS the documentation deliverable; no code surface change."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M5.T3.S2",
+                  "title": "CHANGELOG.md and LICENSE",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M5.T3.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.6"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md G14: PRD §6.3 requires a changelog and project license but names none; default MIT unless the maintainer specifies another (flag as a human decision in the result).\n2. INPUT: README from P1.M5.T3.S1.\n3. LOGIC: Create CHANGELOG.md (Keep a Changelog style; '## [1.0.0] - <date>' with Added/Changed listing the alias, entry point, file option, readiness option, both loading recipes, supported matrix, known limitations) and LICENSE (MIT, holder dabstractor, current year) unless the owner specified otherwise; add a short README 'License' section linking both.\n4. OUTPUT: CHANGELOG.md, LICENSE, README license section.\n5. DOCS: none — these are the docs."
+                }
+              ]
+            },
+            {
+              "type": "Task",
+              "id": "P1.M5.T4",
+              "title": "Sync changeset-level documentation",
+              "status": "Planned",
+              "description": "SOW §5 Mode B: whole-changeset docs (README overview/features/option lists) only make sense once everything is in place; runs last.",
+              "subtasks": [
+                {
+                  "type": "Subtask",
+                  "id": "P1.M5.T4.S1",
+                  "title": "README overview/features/options consistency sweep",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M1.T1.S1",
+                    "P1.M1.T1.S2",
+                    "P1.M1.T1.S3",
+                    "P1.M1.T1.S4",
+                    "P1.M1.T2.S1",
+                    "P1.M1.T2.S2",
+                    "P1.M2.T1.S1",
+                    "P1.M2.T1.S2",
+                    "P1.M2.T1.S3",
+                    "P1.M2.T2.S1",
+                    "P1.M2.T2.S2",
+                    "P1.M2.T2.S3",
+                    "P1.M3.T1.S1",
+                    "P1.M3.T1.S2",
+                    "P1.M3.T2.S1",
+                    "P1.M3.T2.S2",
+                    "P1.M3.T2.S3",
+                    "P1.M3.T2.S4",
+                    "P1.M3.T3.S1",
+                    "P1.M3.T3.S2",
+                    "P1.M3.T3.S3",
+                    "P1.M3.T4.S1",
+                    "P1.M4.T1.S1",
+                    "P1.M4.T1.S2",
+                    "P1.M4.T1.S3",
+                    "P1.M4.T2.S1",
+                    "P1.M4.T2.S2",
+                    "P1.M4.T2.S3",
+                    "P1.M4.T3.S1",
+                    "P1.M5.T1.S1",
+                    "P1.M5.T2.S1",
+                    "P1.M5.T3.S1",
+                    "P1.M5.T3.S2"
+                  ],
+                  "prd_selectors": [
+                    "h2.2",
+                    "code.0",
+                    "code.1",
+                    "code.2",
+                    "h2.5",
+                    "table.1",
+                    "code.3",
+                    "h2.6",
+                    "h2.0",
+                    "h2.3",
+                    "table.0"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §2 documents the target runtime; SOW §5 Mode B; PRD §2/§5/§6 are the content source.\n2. INPUT: Every implementing subtask listed in dependencies; shipped artifacts from P1.M1–P1.M5.T3.\n3. LOGIC: Re-read README.md top to bottom against the shipped artifacts: overview blurb and capability list match the actual alias contract and options (show-options -g on a private server shows @bind-repeat-ready and @_bind_repeat_* after a load); every mentioned option/flag exists; the features list names both loading recipes and the file option; 'Try it' and 'Why not inline?' claim nothing the tests did not prove; no stale 'Design stage'/'proposed' wording; the matrix lists only versions the matrix run executed; troubleshooting rows match the actual 'tmux-bind-repeat:' messages.\n4. OUTPUT: Consistent README.md; unprovable claims removed or marked 'expected, untested on <version>'.\n5. DOCS: [Mode B] This subtask is the changeset-level doc sync."
+                },
+                {
+                  "type": "Subtask",
+                  "id": "P1.M5.T4.S2",
+                  "title": "Cross-link check and report human-owned spec drift",
+                  "status": "Planned",
+                  "story_points": 1,
+                  "dependencies": [
+                    "P1.M5.T4.S1"
+                  ],
+                  "prd_selectors": [
+                    "h2.6",
+                    "h2.0"
+                  ],
+                  "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/spec_gaps.md G13: PRD links SPEC.md#cleanup-contract but SPEC's heading is 'Reload and removal' (anchor #reload-and-removal); PRD.md and SPEC.md are NEVER modified by the pipeline (human-owned requirement sources).\n2. INPUT: README/CHANGELOG from P1.M5.T4.S1.\n3. LOGIC: Verify every relative link/anchor in README.md and CHANGELOG.md resolves (GitHub-style slugs) with an ad-hoc stdlib check — do not add product code; verify README links into PRD.md/SPEC.md land on existing headings; confirm PRD.md and SPEC.md are unmodified (git status --porcelain PRD.md SPEC.md empty). Do NOT edit them; instead output a 'Needed spec changes (human-owned)' list in the result: PRD status line ('proposed public interface; implementation not shipped'), SPEC 'Design, not current implementation' banner, the broken SPEC.md#cleanup-contract anchor, and any behavior the tests showed differently from the spec text.\n4. OUTPUT: Verified docs plus the human-owned change list.\n5. DOCS: [Mode B] Final doc sweep; spec files reported, never edited."
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

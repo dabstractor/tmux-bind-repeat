@@ -1,0 +1,20 @@
+{
+  "role": "breakdown",
+  "item": "",
+  "key": "session",
+  "agent": "pizr",
+  "session": "prd-breakdown-001_fdc5bc2c748f",
+  "tag": "breakdown-session-471993",
+  "cwd": "/home/dustin/.config/tmux/plugins/tmux-bind-repeat",
+  "prompt_file": "/home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/agents/breakdown-session.prompt.md",
+  "started": 1797548611,
+  "artifacts": [
+    "PRD as broken down: /home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/prd_snapshot.md",
+    "Your architecture research: /home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/architecture/",
+    "The task list you produced: /home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/tasks.json"
+  ],
+  "args": [
+    "--thinking",
+    "xhigh"
+  ]
+}
