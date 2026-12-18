@@ -102,9 +102,23 @@ def scan_calls(socket, indices):
 DELEGATED = ("show-options", "display-message", "run-shell", "set-option", "bind-key", "list-keys")
 #   the entry's writes and the adapter job's bind-key/list-keys reach the owned server through the shim; the exact
 #   call-sequence assertions still catch any call the entry should not make
-FOREIGN = "tmux-bind-repeat: command alias bind-repeat is owned by another configuration; remove it or rename yours"
-MIRROR = ["display-message", "-l", FOREIGN]   # gate_fail's message-line mirror (TPM discards stderr)
+FOREIGN = "tmux-bind-repeat: command alias bind-repeat at command-alias[%d] was not installed by this checkout (it does not match the ownership record); remove it or rename yours"
+AMBIGUOUS = "tmux-bind-repeat: command alias bind-repeat is declared more than once (at %s); tmux would run only the lowest; remove every entry but one, then reload"
+CHANGED = "tmux-bind-repeat: the command alias at command-alias[%d] changed after this checkout registered it and no longer matches '@_bind_repeat_alias'; restore that value or remove the entry and both '@_bind_repeat_*' options, then reload"
+REFUSALS = ("foreign", "ambiguous", "changed")   # scan states that exit 1 after clear_ready, writing nothing else
 HELPER = "scripts/bind-repeat.sh"
+
+
+def refusal(result):
+    """The entry's exact refusal line for a refused scan: the state's message with its slot(s) filled in (never the value)."""
+    if result["state"] == "ambiguous":
+        return AMBIGUOUS % " and ".join("command-alias[%s]" % n for n in result["matches"].split())
+    return (FOREIGN if result["state"] == "foreign" else CHANGED) % int(result["index"])
+
+
+def mirror_call(text):
+    """gate_fail's message-line mirror (TPM discards stderr)."""
+    return ["display-message", "-l", text]
 
 
 def alias_value(helper):
@@ -515,7 +529,7 @@ class ScanCase(RegistrationCase):
         none | owned -> exit 0, silent, the alias at the claimed slot (none: FREE_INDEX; owned: ALIAS_INDEX when the
         value was stale) is byte for byte this checkout's value, the record is the pair (value, slot) or untouched
         when nothing was written, every other entry and the keys unchanged, and the exact call sequence;
-        foreign | ambiguous -> exit 1, the FOREIGN line on stderr and in the message line, nothing changed; and
+        foreign | ambiguous | changed -> exit 1, the state's REFUSALS line on stderr and in the message line, nothing changed; and
         readiness: '1' after every successful load (written with the claim, or restored when a failed init had
         cleared it, or already there), unset after a refusal."""
         socket = self.ws.socket_path
@@ -533,9 +547,10 @@ class ScanCase(RegistrationCase):
         head = ["-N", "-S", socket]
         expected = gate_calls(socket) + scan_calls(socket, indices)
         slot = None
-        if result["state"] in ("foreign", "ambiguous"):
-            self.assertEqual((proc.returncode, proc.stderr), (1, FOREIGN.encode("utf-8") + b"\n"), proc.stdout)
-            expected += [head + CLEAR_READY, head + MIRROR]            # our alias is not usable: readiness goes
+        if result["state"] in REFUSALS:                  # refused: only OUR readiness goes; the mirror is the last call
+            message = refusal(result)
+            self.assertEqual((proc.returncode, proc.stderr), (1, message.encode("utf-8") + b"\n"), proc.stdout)
+            expected += [head + CLEAR_READY, head + mirror_call(message)]
         else:
             self.assertEqual((proc.returncode, proc.stderr), (0, b""), proc.stdout)
             if result["state"] == "owned":
@@ -555,7 +570,7 @@ class ScanCase(RegistrationCase):
         else:                                  # exactly one slot changed, exactly to our value; the record is the pair
             self.assertEqual(self.raw_values(), {**before_raw, slot: value})
             self.assertEqual(self.record(), (value, str(slot)))
-        self.assertEqual(self.ready(), "" if result["state"] in ("foreign", "ambiguous") else "1")
+        self.assertEqual(self.ready(), "" if result["state"] in REFUSALS else "1")
         return result
 
 
@@ -569,8 +584,10 @@ class ScanTests(ScanCase):
         aliases = {1: "splitp=split-window", 3: "info=show-messages -JT", 5: "bind-repeat=display-message nope"}
         self.reset(aliases)
         self.assertEqual(self.scan(), {"state": "foreign", "index": "5", "free": "2", "record_alias": "", "record_slot": "", "matches": "5"})
-        self.reset(aliases, record=(OWNED_VALUE, 5))   # a record that does not match the entry: still foreign, never hijacked
-        self.assertEqual(self.scan(), {"state": "foreign", "index": "5", "free": "2", "record_alias": OWNED_VALUE, "record_slot": "5", "matches": "5"})
+        self.reset(aliases, record=(OWNED_VALUE, 2))   # a record that does not match, and points elsewhere: still foreign, never hijacked
+        self.assertEqual(self.scan(), {"state": "foreign", "index": "5", "free": "2", "record_alias": OWNED_VALUE, "record_slot": "2", "matches": "5"})
+        self.reset(aliases, record=(OWNED_VALUE, 5))   # a non-matching record at the entry's own slot: CHANGED (P1.M3.T2.S4), never hijacked
+        self.assertEqual(self.scan(), {"state": "changed", "index": "5", "free": "2", "record_alias": OWNED_VALUE, "record_slot": "5", "matches": "5"})
 
     def test_two_bind_repeat_entries_are_ambiguous_whatever_the_record_says(self):
         self.reset({2: "bind-repeat=display-message one", 4: "bind-repeat=display-message two"})
@@ -659,18 +676,22 @@ class WriteTests(ScanCase):
         self.assertEqual(self.raw_values(), {2: "splitp=split-window", 6: self.value()})
         self.assertEqual(self.record(), (self.value(), "6"))
 
-    def test_foreign_and_ambiguous_entries_are_refused_and_left_alone(self):
-        cases = (({1: "splitp=split-window", 5: "bind-repeat=display-message nope"}, None, "foreign"),
-                 ({1: "splitp=split-window", 5: "bind-repeat=display-message nope"}, (OWNED_VALUE, 5), "foreign"),
+    def test_foreign_changed_and_ambiguous_entries_are_refused_and_left_alone(self):
+        """BR8: every refusal names its slot(s) and a remedy, clears only OUR readiness and changes nothing else."""
+        cases = (({1: "splitp=split-window", 5: "bind-repeat=display-message nope"}, None, "foreign"),           # no record
+                 ({1: "bind-repeat=display-message nope"}, ("", 1), "foreign"),                                # half record
+                 ({1: "bind-repeat=display-message nope"}, (OWNED_VALUE, 5), "foreign"),                       # record elsewhere
+                 ({1: "splitp=split-window", 5: "bind-repeat=display-message nope"}, (OWNED_VALUE, 5), "changed"),  # at our slot
                  ({2: "bind-repeat=display-message one", 4: "bind-repeat=display-message two"}, (OWNED_VALUE, 2), "ambiguous"))
         for aliases, record, state in cases:
             with self.subTest(aliases=aliases, record=record):
                 self.reset(aliases, record)
-                self.srv.run("set", "-s", READY, "1")      # left by an earlier install of ours: must not survive
-                before_listing, before_record = self.listing(), self.record()
-                self.assertEqual(self.scan()["state"], state)   # exit 1, stderr == FOREIGN, CLEAR_READY + mirror, nothing changed
-                self.assertEqual(self.listing(), before_listing)
-                self.assertEqual(self.record(), before_record)
+                self.srv.run("set", "-s", READY, "1")             # left by an earlier install of ours: must not survive
+                before = self.srv.snapshot()
+                result = self.scan()                               # pins exit 1, the state's line, CLEAR_READY, the mirror
+                self.assertEqual(result["state"], state)
+                self.assertEqual(result["matches"], " ".join(str(n) for n in sorted(aliases) if aliases[n].startswith("bind-repeat=")))
+                self.assertEqual(self.srv.snapshot(), before)      # aliases, record, keys, options: byte for byte
                 self.assertEqual(self.ready(), "")
 
     def test_paths_with_spaces_hash_semicolon_and_backslash_install_intact(self):
@@ -813,6 +834,110 @@ class ReadyTests(ScanCase):
                                  + [head + ["set-option", "-s", "-u", "command-alias[1]"], head + CLEAR_READY, head + ["display-message", "-l", message]])
                 self.assertEqual(self.raw_values(), {})   # the alias is gone again
                 self.assertEqual(self.ready(), "")
+
+
+class ReloadTests(ScanCase):
+    """P1.M3.T2.S4: BR7/BR8/BR9 evidence at registration level — reload idempotence, an occupied candidate slot, a
+    changed alias and a second private server, each against byte-for-byte snapshots (P1.M1.T1.S4)."""
+
+    def bind_repeat_entries(self):
+        """[(index, raw value)] of every bind-repeat entry on the server under test, in index order."""
+        return [(n, v) for n, v in sorted(self.raw_values().items()) if v.startswith("bind-repeat=")]
+
+    def test_three_loads_leave_one_entry_at_the_same_slot_ready_and_an_identical_snapshot(self):
+        """BR7: load x3 on an empty array. Exactly one bind-repeat entry, at the index the first load claimed; readiness
+        1 after every load; the complete snapshot (list-keys, command-alias, show-options -g) identical from load 1 on."""
+        self.reset()
+        self.assertEqual(self.scan(), dict(self.NONE, free="1"))        # load 1: the claim
+        after_first = self.srv.snapshot()
+        self.assertEqual(self.ready(), "1")
+        for _ in range(2):                                               # loads 2 and 3: owned, nothing written
+            self.assertEqual(self.scan()["state"], "owned")
+            self.assertEqual(self.srv.snapshot(), after_first)
+            self.assertEqual(self.ready(), "1")
+        self.assertEqual(self.bind_repeat_entries(), [(1, self.value())])
+        self.assertEqual(self.record(), (self.value(), "1"))
+
+    def test_an_occupied_candidate_slot_is_skipped_and_the_occupant_left_byte_for_byte(self):
+        """The lowest free slot holds an unrelated alias: the NEXT free slot is claimed, the occupant and every
+        binding and option stay byte for byte, and three reloads keep that slot (no drift back to 1)."""
+        self.reset({1: "splitp=split-window"})
+        keys_options = self.srv.snapshot("keys", "options")
+        result = self.scan()
+        self.assertEqual((result["state"], result["free"]), ("none", "2"))
+        self.assertEqual(self.raw_values(), {1: "splitp=split-window", 2: self.value()})
+        self.assertEqual(self.record(), (self.value(), "2"))
+        after_first = self.srv.snapshot()
+        for _ in range(3):
+            self.assertEqual(self.scan()["state"], "owned")
+            self.assertEqual(self.srv.snapshot(), after_first)
+        self.assertEqual(self.srv.snapshot("keys", "options"), keys_options)
+        self.assertEqual(self.bind_repeat_entries(), [(2, self.value())])
+
+    def test_a_changed_alias_is_reported_preserved_not_reslotted_and_clears_readiness(self):
+        """SPEC "changed owner value": the alias at our recorded slot is altered after a load. The next load reports
+        state 'changed', names the slot, preserves the entry and the record byte for byte, claims no other slot and
+        clears OUR readiness; restoring the registered value makes the next load 'owned' again with nothing written."""
+        self.reset()
+        self.scan()                                                     # load: slot 1, ready 1
+        self.assertEqual(self.ready(), "1")
+        self.srv.run("set", "-s", "command-alias[1]", "bind-repeat=display-message tampered")
+        tampered = self.srv.snapshot()
+        for _ in range(2):                                              # reported every time; nothing absorbed
+            result = self.scan()
+            self.assertEqual((result["state"], result["index"], result["free"]), ("changed", "1", "2"))
+            self.assertEqual(self.srv.snapshot(), tampered)             # the changed entry preserved; slot 2 NOT claimed
+            self.assertEqual(self.record(), (self.value(), "1"))        # the record untouched
+            self.assertEqual(self.ready(), "")                          # our alias is not usable
+        self.srv.run("set", "-s", "command-alias[1]", self.value())     # the remedy: restore the registered value
+        listing = self.listing()
+        self.assertEqual(self.scan()["state"], "owned")                 # owned again: readiness restored, nothing else
+        self.assertEqual(self.ready(), "1")
+        self.assertEqual(self.listing(), listing)
+        self.assertEqual(self.scan()["state"], "owned")                 # and now: two reads, nothing written
+
+    def second_server(self):
+        """A SECOND private server loaded from THIS server's checkout (one checkout, two servers). Swaps self.ws and
+        self.srv to it and rewrites the shim so its jobs delegate to its socket only; the checkout and the log are
+        shared. Call first_server() before asserting on the first server again."""
+        ws2 = brharness.Workspace()
+        self.addCleanup(ws2.close)
+        srv2 = brharness.Server(ws2.socket_path, env=ws2.env, root=ws2.root)
+        self.addCleanup(srv2.stop)
+        srv2.start([], "sleep 60")
+        self._first = (self.ws, self.srv)
+        self.ws, self.srv = ws2, srv2
+        self.install_shim(None)
+
+    def first_server(self):
+        self.ws, self.srv = self._first
+        self.install_shim(None)
+
+    def test_two_private_servers_loaded_from_one_checkout_register_independently(self):
+        """BR9 (two servers): each server claims from ITS OWN array — server 1 skips an occupied slot 1, server 2
+        starts empty — with its own record and readiness; a reload or a refusal on one never reaches the other."""
+        self.reset({1: "splitp=split-window"})
+        self.assertEqual(self.scan(), dict(self.NONE, free="2"))       # server 1: slot 2
+        first = (self.srv.snapshot(), self.record(), self.ready())
+        self.second_server()
+        try:
+            socket2 = self.ws.socket_path
+            self.reset()                                                # fresh servers ship default aliases at 0..5
+            n = len(self.calls())
+            self.assertEqual(self.scan(), dict(self.NONE, free="1"))   # server 2: its own array, its own slot
+            second = (self.srv.snapshot(), self.record(), self.ready())
+            self.assertEqual(self.record(), (self.value(), "1"))
+            self.assertEqual(self.ready(), "1")
+            for argv in self.calls()[n:]:
+                self.assertEqual(argv[:3], ["-N", "-S", socket2], argv)   # nothing was sent to server 1
+            self.assertEqual(self.scan()["state"], "owned")             # a reload on server 2: nothing written
+            self.assertEqual((self.srv.snapshot(), self.record(), self.ready()), second)
+            self.srv.run("set", "-s", "command-alias[1]", "bind-repeat=display-message tampered")
+            self.assertEqual(self.scan()["state"], "changed")           # a refusal on server 2 stays on server 2
+            self.assertEqual(self.ready(), "")
+        finally:
+            self.first_server()
+        self.assertEqual((self.srv.snapshot(), self.record(), self.ready()), first)   # server 1: exactly as left
 
 
 if __name__ == "__main__":

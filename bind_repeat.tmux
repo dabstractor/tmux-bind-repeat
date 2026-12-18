@@ -84,6 +84,7 @@ check_capabilities
 scan_alias() {
     # Sets, for the slot logic that follows:
     #   ALIAS_STATE   none | owned | foreign | ambiguous
+    #   changed       ours by position, not by value — see P1.M3.T2.S4
     #   ALIAS_INDEX   the lowest array index whose alias name is exactly "bind-repeat" ('' when none)
     #   ALIAS_MATCHES every such index, ascending, space-separated ('' when none)
     #   FREE_INDEX    the lowest N >= 1 that is absent from the array
@@ -127,9 +128,17 @@ scan_alias() {
 
 scan_alias
 
+# P1.M3.T2.S4: a changed alias — ours by position (it sits at the recorded slot) but not by value. The scan called it
+# foreign; a record WITH a value turns it into "changed": something altered our alias after we installed it (SPEC step 3:
+# "changed owner value is an error: preserve it"). A record without a value is no record (S1); an entry elsewhere than
+# the recorded slot is not ours (nothing of ours is left) and stays foreign. No server call, no global but the state.
+if [ "$ALIAS_STATE" = foreign ] && [ -n "$RECORD_ALIAS" ] && [ "$ALIAS_INDEX" = "$RECORD_SLOT" ]; then
+    ALIAS_STATE=changed
+fi
+
 # The slot logic that follows relies on a known state; anything else is a bug, so stop before anything is written.
 case $ALIAS_STATE in
-    none|owned|foreign|ambiguous) ;;
+    none|owned|foreign|changed|ambiguous) ;;
     *) fail "internal error: unexpected alias state '$ALIAS_STATE'" ;;
 esac
 
@@ -240,11 +249,25 @@ case $ALIAS_STATE in
         else
             write_alias "$ALIAS_INDEX" "$alias_current"
         fi ;;
-    foreign|ambiguous)
-        # Not ours to touch: not with a record that does not match, not when tmux would run the lowest of two. Our own
-        # alias is not usable, so our readiness goes with it; the array and the record stay as they are.
+    changed)
+        # Ours by position, not by value: the entry at the recorded slot no longer equals @_bind_repeat_alias.
+        # Preserve it and the record byte for byte (restoring the registered value makes the next load owned again),
+        # claim no other slot (a second entry would make tmux run the lowest and leave a stray), and clear OUR
+        # readiness: this checkout's alias is not usable. The value is not echoed: it is command text.
         clear_ready
-        gate_fail "command alias bind-repeat is owned by another configuration; remove it or rename yours" ;;
+        gate_fail "the command alias at command-alias[$ALIAS_INDEX] changed after this checkout registered it and no longer matches '@_bind_repeat_alias'; restore that value or remove the entry and both '@_bind_repeat_*' options, then reload" ;;
+    ambiguous)
+        # Two or more bind-repeat entries: tmux would run only the lowest; we touch neither. Name every slot, in array order.
+        clear_ready
+        ambiguous_at=''
+        for alias_n in $ALIAS_MATCHES; do
+            ambiguous_at="${ambiguous_at:+$ambiguous_at and }command-alias[$alias_n]"
+        done
+        gate_fail "command alias bind-repeat is declared more than once (at $ambiguous_at); tmux would run only the lowest; remove every entry but one, then reload" ;;
+    foreign)
+        # Not ours: no record, a record without a value, or an entry that is not the recorded one. Preserve it; name it.
+        clear_ready
+        gate_fail "command alias bind-repeat at command-alias[$ALIAS_INDEX] was not installed by this checkout (it does not match the ownership record); remove it or rename yours" ;;
 esac
 
 # P1.M3.T3.S1: read and validate @bind-repeat-file; load it and report failures go here.
