@@ -133,4 +133,79 @@ case $ALIAS_STATE in
     *) fail "internal error: unexpected alias state '$ALIAS_STATE'" ;;
 esac
 
-# P1.M3.T2.S2: encode the helper path; claim the slot; write the alias and the ownership record go here.
+# P1.M3.T2.S2: encode the helper path; claim a slot; write the alias and the ownership record.
+# The alias value is a tmux template. tmux expands #{…} when the alias runs (each alias argument shell-quoted), and it
+# ALSO expands $NAME, ${NAME} and #{…} in the value when the alias is parsed (probed on 3.8a: '/x/$HOME/h' ran
+# '/x//home/u/h'). set-option stores the value byte for byte, so the hazard is at use time: a path tmux would rewrite
+# is refused here, before anything is written. The outer string is parsed by the session's default-shell, where only
+# ' quotes everything — so a ' in the path cannot be carried. CR/LF cannot live in an option value.
+HELPER=$PLUGIN_DIR/scripts/bind-repeat.sh
+CR=$(printf '\r')   # \r survives command substitution; a trailing LF would not
+LF=$(printf '\nx'); LF=${LF%x}   # 'x' guards the newline against $(…)'s trailing-newline strip
+case $HELPER in
+    *"'"*) gate_fail "plugin path '$PLUGIN_DIR' contains a single quote; the command alias cannot quote it; move the checkout" ;;
+esac
+case $HELPER in
+    *"$CR"*|*"$LF"*) gate_fail "plugin path '$PLUGIN_DIR' contains a line break; move the checkout" ;;
+esac
+if LC_ALL=C printf '%s\n' "$HELPER" | LC_ALL=C grep -q -e '[$][A-Za-z_0-9{]' -e '#{' ; then
+    gate_fail "plugin path '$PLUGIN_DIR' contains '\$NAME', '\${NAME}' or '#{'; tmux would expand it in the command alias; move the checkout"
+fi
+# ALIAS_VALUE: -E merges the helper's stderr into what run-shell shows; without -b run-shell is synchronous and shows
+# the exit status. Passed as one argv element: tmux never re-parses it.
+ALIAS_VALUE="bind-repeat=run-shell -E \"sh '$HELPER' s#{q:socket_path} k#{q:1} t#{q:2} c#{q:3} x#{q:4}\""
+
+rollback_fail() {
+    # rollback_fail PROBLEM -> put the slot back the way this run found it (write_before, or nothing when it was
+    # free), then refuse the way the gate does. Reached only AFTER the alias write succeeded, so the slot exists and
+    # the restore can succeed; a half-installed slot must never read as ours nor as a foreign alias to hunt down.
+    # The record is not touched: without its entry it proves nothing (S1).
+    if [ -n "$write_before" ]; then
+        if t set-option -s "command-alias[$write_slot]" "$write_before"; then
+            write_note="command-alias[$write_slot] was restored"
+        else
+            write_note="restoring command-alias[$write_slot] FAILED; inspect 'tmux show-options -sv command-alias[$write_slot]'"
+        fi
+    else
+        if t set-option -s -u "command-alias[$write_slot]" 2>/dev/null; then
+            write_note="command-alias[$write_slot] was removed again"
+        else
+            write_note="removing command-alias[$write_slot] FAILED; inspect 'tmux show-options -sv command-alias[$write_slot]'"
+        fi
+    fi
+    gate_fail "$1; $write_note"
+}
+
+write_alias() {
+    # write_alias SLOT PREVIOUS -> the alias value at SLOT (free, or ours already), confirmed byte for byte, then the
+    # record (value, slot) that proves ownership at the next load. Exactly four server calls.
+    write_slot=$1
+    write_before=$2
+    t set-option -s "command-alias[$write_slot]" "$ALIAS_VALUE" || \
+        gate_fail "cannot install the command alias at command-alias[$write_slot] (tmux exit $?); command-alias[$write_slot] was left as it was"
+    alias_back=$(t show-options -sv "command-alias[$write_slot]" 2>/dev/null) || alias_back=''
+    [ "$alias_back" = "$ALIAS_VALUE" ] || \
+        rollback_fail "the command alias at command-alias[$write_slot] does not read back as written"
+    t set-option -s @_bind_repeat_alias "$ALIAS_VALUE" || \
+        rollback_fail "cannot record ownership of command-alias[$write_slot] (tmux exit $?)"
+    t set-option -s @_bind_repeat_slot "$write_slot" || \
+        rollback_fail "cannot record ownership of command-alias[$write_slot] (tmux exit $?)"
+}
+
+case $ALIAS_STATE in
+    none)
+        write_alias "$FREE_INDEX" '' ;;
+    owned)
+        # Ours already: the slot stays where it is. Only a stale value (the checkout moved, the template changed) is
+        # rewritten, in place — never at FREE_INDEX — with the old value as the rollback target. An unchanged reload
+        # writes nothing (BR7): one read, no set-option.
+        alias_current=$(t show-options -sv "command-alias[$ALIAS_INDEX]" 2>/dev/null) || alias_current=''
+        if [ "$alias_current" != "$ALIAS_VALUE" ]; then
+            write_alias "$ALIAS_INDEX" "$alias_current"
+        fi ;;
+    foreign|ambiguous)
+        # Not ours to touch: not with a record that does not match, not when tmux would run the lowest of two.
+        gate_fail "command alias bind-repeat is owned by another configuration; remove it or rename yours" ;;
+esac
+
+# P1.M3.T2.S3: readiness option and concurrent-initializer safety go here.

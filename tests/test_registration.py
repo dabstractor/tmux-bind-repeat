@@ -96,6 +96,29 @@ def scan_calls(socket, indices):
     return reads + [head + ["-sv", "command-alias[%d]" % n] for n in indices]
 
 
+DELEGATED = ("show-options", "display-message", "run-shell", "set-option", "bind-key", "list-keys")
+#   the entry's writes and the adapter job's bind-key/list-keys reach the owned server through the shim; the exact
+#   call-sequence assertions still catch any call the entry should not make
+FOREIGN = "tmux-bind-repeat: command alias bind-repeat is owned by another configuration; remove it or rename yours"
+MIRROR = ["display-message", "-l", FOREIGN]   # gate_fail's message-line mirror (TPM discards stderr)
+HELPER = "scripts/bind-repeat.sh"
+
+
+def alias_value(helper):
+    """The entry's ALIAS_VALUE for HELPER: the physical helper path single-quoted inside the tmux double-quoted
+    string; #{q:…} stays literal (tmux expands them, each alias argument shell-quoted, when the alias runs)."""
+    return "bind-repeat=run-shell -E \"sh '" + helper + "' s#{q:socket_path} k#{q:1} t#{q:2} c#{q:3} x#{q:4}\""
+
+
+def write_calls(socket, slot, value):
+    """The entry's exact calls to claim a slot: the alias write, the byte-for-byte read-back, the record pair."""
+    head = ["-N", "-S", socket]
+    return [head + ["set-option", "-s", "command-alias[%d]" % slot, value],
+            head + ["show-options", "-sv", "command-alias[%d]" % slot],
+            head + ["set-option", "-s", SCAN_RECORD[0], value],
+            head + ["set-option", "-s", SCAN_RECORD[1], str(slot)]]
+
+
 def read_log(path):
     """Shim log -> list of argv lists (NUL-separated fields, one call per line); [] when no call was made."""
     if not os.path.exists(path):
@@ -176,12 +199,14 @@ class ContextTests(GateCase):
                 self.assert_fails_closed(self.run_entry(tmux=tmux), MALFORMED)
 
     def test_a_valid_triple_is_accepted_silently_and_names_only_that_socket(self):
+        self.answer("show-options", out=alias_value(os.path.realpath(os.path.join(ROOT, HELPER))))   # the confirm read is answered
         for socket in ("abc", self.ws.path("s ocket.sock")):
             with self.subTest(socket=socket):
                 self.reset_log()
                 proc = self.run_entry(tmux=socket + ",603788,0")
                 self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
-                self.assert_calls(gate_calls(socket) + scan_calls(socket, []))   # GATE_SHIM answers show-options with nothing: an empty array
+                self.assert_calls(gate_calls(socket) + scan_calls(socket, [])
+                                  + write_calls(socket, 1, alias_value(os.path.realpath(os.path.join(ROOT, HELPER)))))
 
     def test_unresolvable_plugin_directory_fails_closed(self):
         proc = self.run_entry(tmux="abc,1,0", argv0="/etc/passwd/bind_repeat.tmux")
@@ -201,6 +226,8 @@ class ContextTests(GateCase):
                                        "keep the checkout together and load it by its own path\n" % os.path.realpath(lone))
 
     def dump(self, entry, tmux):
+        self.answer("show-options",   # the entry's confirm read is answered (PLUGIN_DIR = the entry's physical directory)
+                    out=alias_value(os.path.realpath(os.path.join(os.path.dirname(entry), HELPER))))
         proc = subprocess.run([SH, "-c", DUMP, entry], env=dict(self.env, TMUX=tmux), cwd="/",
                               capture_output=True, timeout=10)
         self.assertEqual(proc.stdout.count(b"\0"), 1, proc.stderr)
@@ -219,7 +246,9 @@ class ContextTests(GateCase):
                 socket = self.ws.path("s ocket.sock")
                 plugin_dir, resolved = self.dump(entry, socket + ",603788,0")   # cwd=/ : $PWD is irrelevant
                 self.assertEqual((plugin_dir, resolved), (os.path.realpath(directory), socket))
-                self.assertEqual(self.tmux_argv(), gate_calls(socket) + scan_calls(socket, []) + [["-N", "-S", socket] + PROBE])   # gate, then the trap's probe
+                expected = (gate_calls(socket) + scan_calls(socket, [])
+                            + write_calls(socket, 1, alias_value(os.path.realpath(os.path.join(os.path.dirname(entry), HELPER)))))
+                self.assertEqual(self.tmux_argv(), expected + [["-N", "-S", socket] + PROBE])   # gate, scan, the claim, then the trap's probe
 
 
 class RegistrationCase(unittest.TestCase):
@@ -243,23 +272,28 @@ class RegistrationCase(unittest.TestCase):
         self.srv.start([], "sleep 60")
         self.checkout = ws.checkout()
 
-    def install_shim(self, version=None):
-        """Server-side shim. version=None: delegate ONLY the gate's read-only commands issued with
-        -N -S <owned socket> to the real tmux (so a real server answers the gate); a version string:
-        answer -V with `tmux <version>`, nothing else. Everything is logged; nothing else ever reaches
-        a binary."""
+    def install_shim(self, version=None, refuse=None):
+        """Server-side shim. version=None: delegate ONLY the listed command words (DELEGATED) issued with
+        -N -S <owned socket> to the real tmux; a version string: answer -V with `tmux <version>`, nothing else.
+        refuse: an option name — `set-option … NAME` is logged and exits 1 without reaching tmux (failure injection).
+        Everything is logged; nothing else ever reaches a binary."""
         prefix = ['#!/bin/sh\n', '{ printf \'%s\\0\' "$@"; printf \'\\n\'; } >> "' + self.log + '"\n']
         if version is None:
             owned = '"-N -S ' + self.ws.socket_path + ' %s"'
-            pattern = "|".join(owned % word for word in ("show-options", "display-message", "run-shell"))
+            pattern = "|".join(owned % word for word in DELEGATED)
+            guard = "" if refuse is None else 'case "$4 ${6-}" in "set-option %s") exit 1 ;; esac; ' % shlex.quote(refuse)
             lines = prefix + ['case "$1 $2 $3 $4" in "-N -S ' + self.ws.socket_path + ' -V"|' + pattern
-                              + ') exec ' + self.real_tmux + ' "$@" ;; esac\n', 'exit 0\n']
+                              + ') ' + guard + 'exec ' + self.real_tmux + ' "$@" ;; esac\n', 'exit 0\n']
         else:
             lines = prefix + ['case " $* " in *" -V "*) printf \'tmux %s\\n\' ' + shlex.quote(version) + ' ;; esac\n',
                               'exit 0\n']
         with open(self.shim, "w", encoding="utf-8") as handle:
             handle.write("".join(lines))
         os.chmod(self.shim, 0o755)
+
+    def value(self):
+        """ALIAS_VALUE as the entry computes it for this suite's checkout (PLUGIN_DIR is a physical path)."""
+        return alias_value(os.path.realpath(os.path.join(self.checkout, HELPER)))
 
     def calls(self):
         return read_log(self.log)
@@ -312,13 +346,15 @@ class GateTests(GateCase):
                 self.assert_calls([["-N", "-S", "abc", "-V"]] + [["-N", "-S", "abc"] + self.mirror(VERSION % reported)])
 
     def test_the_floor_and_newer_pass_by_integer_tuple(self):
+        self.answer("show-options", out=alias_value(os.path.realpath(os.path.join(ROOT, HELPER))))   # the confirm read is answered
         for reported in ("3.8", "3.8a", "3.9", "3.10", "4.0", "next-3.9"):   # 3.10 > 3.8 only as a tuple
             with self.subTest(reported=reported):
                 self.reset_log()
                 self.answer("-V", out=reported)
                 proc = self.run_entry(tmux="abc,1,0")
                 self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
-                self.assert_calls(gate_calls("abc") + scan_calls("abc", []))   # GATE_SHIM answers show-options with nothing: an empty array
+                self.assert_calls(gate_calls("abc") + scan_calls("abc", [])
+                                  + write_calls("abc", 1, alias_value(os.path.realpath(os.path.join(ROOT, HELPER)))))
 
     def test_unparseable_version_output_fails_closed(self):
         for out, rc, printed in (("tmux garbage", None, "tmux garbage"), ("", None, "nothing"), (None, 127, "nothing")):
@@ -361,21 +397,25 @@ class GateLoadTests(RegistrationCase):
             self.assertEqual(argv[:3], ["-N", "-S", self.ws.socket_path], argv)   # never a default server
             self.assertIn(argv[3], READ_ONLY, argv)
 
-    def assert_load_calls(self, calls):
-        """A successful load is exactly the gate's five read-only calls followed by the scan's (listing, two record reads,
-        one -sv per index present on THIS server), all naming the owned socket, nothing mutating."""
-        indices = array_indices(self.srv.run("show-options", "-s", "command-alias").stdout)
-        self.assertEqual(calls, gate_calls(self.ws.socket_path) + scan_calls(self.ws.socket_path, indices))
-
     def test_the_real_server_at_the_floor_passes_the_gate_through_both_recipes(self):
         before = self.keys()
+        value = self.value()
+        claimed = None
         for recipe in ("tpm", "explicit"):
             with self.subTest(recipe=recipe):
+                socket = self.ws.socket_path
+                indices = array_indices(self.srv.run("show-options", "-s", "command-alias").stdout)   # BEFORE the load
                 n = len(self.calls())
                 result = self.srv.load_entrypoint(recipe, self.checkout)
                 self.assertEqual((result["stdout"], result["stderr"]), ("", ""))
                 self.assertEqual(self.keys(), before)
-                self.assert_load_calls(self.calls()[n:])
+                if claimed is None:      # first load: no alias of ours -> claim the lowest free slot ...
+                    claimed = next(k for k in range(1, len(indices) + 2) if k not in indices)
+                    writes = write_calls(socket, claimed, value)
+                else:                    # ... second load: ours with the same value -> one read, nothing written (BR7)
+                    writes = [head + ["show-options", "-sv", "command-alias[%d]" % claimed] for head in [["-N", "-S", socket]]]
+                self.assertEqual(self.calls()[n:], gate_calls(socket) + scan_calls(socket, indices) + writes)
+        self.assertEqual(self.srv.run("show-options", "-sv", "command-alias[%d]" % claimed).stdout.rstrip("\n"), value)
 
     def test_an_older_tmux_answer_refuses_on_a_real_server_and_binds_nothing(self):
         before = self.keys()
@@ -399,6 +439,9 @@ class ScanCase(RegistrationCase):
     """The private server with its command-alias array and ownership record set EXPLICITLY through srv.run (the real
     tmux, not the shim), and the entry dot-sourced so the scan's globals can be read back."""
 
+    NONE = {"state": "none", "index": "", "record_alias": "", "record_slot": "", "matches": ""}
+    checkout_dir = None   # a test may point the load at another checkout (odd path characters); default: self.checkout
+
     def listing(self):
         return self.srv.run("show-options", "-s", "command-alias").stdout
 
@@ -415,30 +458,62 @@ class ScanCase(RegistrationCase):
             self.srv.run("set", "-s", SCAN_RECORD[0], record[0])
             self.srv.run("set", "-s", SCAN_RECORD[1], str(record[1]))
 
+    def helper(self):
+        return os.path.realpath(os.path.join(self.checkout_dir or self.checkout, HELPER))
+
+    def raw_values(self):
+        """{index: raw value} of every command-alias entry on the owned server (the real tmux, not the shim)."""
+        return {n: self.srv.run("show-options", "-sv", "command-alias[%d]" % n).stdout.rstrip("\n")
+                for n in array_indices(self.listing())}
+
+    def record(self):
+        """(recorded alias value, recorded slot) as the entry's scan reads them: '' when unset."""
+        return tuple(self.srv.run("show-options", "-sv", name, check=False).stdout.rstrip("\n") for name in SCAN_RECORD)
+
     def scan(self):
-        """Runs the checkout's entry against the owned server (delegating shim first on PATH, as for the server's jobs)
-        and returns the dumped globals. Asserts: exit 0, silent, keys and array byte-identical, and the exact
-        read-only call sequence gate + scan for the indices this server had."""
+        """Loads the checkout's entry against the owned server (delegating shim first on PATH, as for the server's
+        jobs) and returns the dumped scan globals. Asserts the WHOLE load against the state the scan reported:
+        none | owned -> exit 0, silent, the alias at the claimed slot (none: FREE_INDEX; owned: ALIAS_INDEX when the
+        value was stale) is byte for byte this checkout's value, the record is the pair (value, slot) or untouched
+        when nothing was written, every other entry and the keys unchanged, and the exact call sequence;
+        foreign | ambiguous -> exit 1, the FOREIGN line on stderr and in the message line, nothing changed."""
         socket = self.ws.socket_path
-        before_keys, before_listing = self.keys(), self.listing()
-        indices = array_indices(before_listing)
+        value = alias_value(self.helper())
+        before_keys, before_raw, before_record = self.keys(), self.raw_values(), self.record()
+        indices = array_indices(self.listing())
         n = len(self.calls())
         env = dict(self.ws.env, TMUX=socket + ",1,0")
         env["PATH"] = os.path.dirname(self.shim) + os.pathsep + env["PATH"]
-        proc = subprocess.run([SH, "-c", SCAN_DUMP, os.path.join(self.checkout, brharness.ENTRY_POINT)],
+        proc = subprocess.run([SH, "-c", SCAN_DUMP, os.path.join(self.checkout_dir or self.checkout, brharness.ENTRY_POINT)],
                               env=env, cwd="/", capture_output=True, timeout=30)
-        self.assertEqual((proc.returncode, proc.stderr), (0, b""), proc.stdout)
         lines = proc.stdout.decode("utf-8", "surrogateescape").splitlines()
         self.assertEqual(len(lines), len(SCAN_FIELDS), lines)
-        self.assertEqual(self.calls()[n:], gate_calls(socket) + scan_calls(socket, indices))
-        self.assertEqual(self.listing(), before_listing)   # the scan mutated nothing (a stray set is also caught above)
+        result = dict(zip(SCAN_FIELDS, lines))
+        head = ["-N", "-S", socket]
+        expected = gate_calls(socket) + scan_calls(socket, indices)
+        slot = None
+        if result["state"] in ("foreign", "ambiguous"):
+            self.assertEqual((proc.returncode, proc.stderr), (1, FOREIGN.encode("utf-8") + b"\n"), proc.stdout)
+            expected.append(head + MIRROR)
+        else:
+            self.assertEqual((proc.returncode, proc.stderr), (0, b""), proc.stdout)
+            if result["state"] == "owned":
+                expected.append(head + ["show-options", "-sv", "command-alias[%s]" % result["index"]])
+            if result["state"] == "none" or result["record_alias"] != value:   # nothing ours yet, or a stale value
+                slot = int(result["free"] if result["state"] == "none" else result["index"])
+                expected += write_calls(socket, slot, value)
+        self.assertEqual(self.calls()[n:], expected)
         self.assertEqual(self.keys(), before_keys)
-        return dict(zip(SCAN_FIELDS, lines))
+        if slot is None:                       # refused, or an unchanged reload: nothing written anywhere
+            self.assertEqual(self.raw_values(), before_raw)
+            self.assertEqual(self.record(), before_record)
+        else:                                  # exactly one slot changed, exactly to our value; the record is the pair
+            self.assertEqual(self.raw_values(), {**before_raw, slot: value})
+            self.assertEqual(self.record(), (value, str(slot)))
+        return result
 
 
 class ScanTests(ScanCase):
-    NONE = {"state": "none", "index": "", "record_alias": "", "record_slot": "", "matches": ""}
-
     def test_empty_array_is_none_with_free_slot_1(self):
         self.reset()
         self.assertEqual(array_indices(self.listing()), [])   # the fixture really is empty (tmux lists a bare "command-alias")
@@ -477,6 +552,179 @@ class ScanTests(ScanCase):
     def test_free_index_is_the_lowest_absent_slot_from_one(self):
         self.reset({0: "z=display-message", 1: "a=display-message", 2: "b=display-message", 5: "c=display-message"})
         self.assertEqual(self.scan(), dict(self.NONE, free="3"))   # index 0 occupied is irrelevant: 1,2,5 taken → 3
+
+
+class WriteTests(ScanCase):
+    OLD = alias_value("/old/scripts/bind-repeat.sh")   # a previous install at a moved path: stale, ours, rewritten
+
+    def load(self, checkout_dir):
+        """scan() with the entry taken from another checkout of the repository (odd path characters)."""
+        self.checkout_dir = checkout_dir
+        try:
+            return self.scan()
+        finally:
+            self.checkout_dir = None
+
+    def member_line(self):
+        return self.srv.run("list-keys", "-1", "-T", "rep", "--", "Left", check=False).stdout.strip()
+
+    def run_alias(self, timeout=5.0):
+        """Runs the installed alias once through the real parser and waits for the REAL adapter's work: rep[Left] and
+        prefix[Left] bound on the owned server => s, k, t and c arrived intact (x empty: a nonempty extra would have
+        been refused and nothing bound). The job's own tmux calls went through the shim to THIS server only."""
+        n = len(self.calls())
+        self.srv.run("bind-repeat", "Left", "rep", "resize-pane -L 2")   # run-shell job: asynchronous for the client
+        brharness.wait_until(self.member_line, timeout=timeout)
+        self.assertRegex(self.member_line(), r"(?s)^bind-key\s+-r\s+-T rep\s+Left\s+resize-pane -L 2$")
+        self.assertIn("switch-client -T rep", self.srv.run("list-keys", "-1", "-T", "prefix", "--", "Left").stdout)
+        for argv in self.calls()[n:]:
+            self.assertEqual(argv[:3], ["-N", "-S", self.ws.socket_path], argv)
+
+    def test_none_claims_the_lowest_free_slot_with_the_template_and_the_record(self):
+        self.reset()
+        self.assertEqual(self.scan(), dict(self.NONE, free="1"))
+        self.assertEqual(self.raw_values(), {1: self.value()})
+        self.assertEqual(self.record(), (self.value(), "1"))
+        self.assertIn('command-alias[1] "bind-repeat=run-shell -E \\"sh \'%s\' s#{q:socket_path} k#{q:1} t#{q:2} c#{q:3} x#{q:4}\\""' % self.helper(), self.listing())
+        self.reset({2: "splitp=split-window", 4: "info=show-messages -JT"})   # unrelated aliases stay byte for byte
+        self.assertEqual(self.scan(), dict(self.NONE, free="1"))
+        self.assertEqual(self.raw_values(), {1: self.value(), 2: "splitp=split-window", 4: "info=show-messages -JT"})
+
+    def test_a_fresh_server_keeps_its_builtin_aliases_and_the_alias_runs_the_real_adapter(self):
+        result = self.scan()                      # no reset(): tmux's own default aliases stay; the lowest free slot is claimed
+        self.assertEqual(result["state"], "none")
+        self.run_alias()
+
+    def test_three_loads_of_an_owned_alias_write_nothing(self):
+        self.reset()
+        self.scan()
+        listing, raw = self.listing(), self.raw_values()
+        for _ in range(2):                        # BR7: gate + scan + one read, no set-option (the oracle pins the calls)
+            self.assertEqual(self.scan()["state"], "owned")
+            self.assertEqual(self.listing(), listing)
+            self.assertEqual(self.raw_values(), raw)
+
+    def test_an_owned_alias_with_a_stale_value_is_rewritten_in_place(self):
+        self.reset({2: "splitp=split-window", 6: self.OLD}, record=(self.OLD, 6))
+        result = self.scan()
+        self.assertEqual(result["state"], "owned")
+        self.assertEqual(result["free"], "1")                       # FREE_INDEX exists but is NOT where the rewrite goes
+        self.assertEqual(self.raw_values(), {2: "splitp=split-window", 6: self.value()})
+        self.assertEqual(self.record(), (self.value(), "6"))
+
+    def test_foreign_and_ambiguous_entries_are_refused_and_left_alone(self):
+        cases = (({1: "splitp=split-window", 5: "bind-repeat=display-message nope"}, None, "foreign"),
+                 ({1: "splitp=split-window", 5: "bind-repeat=display-message nope"}, (OWNED_VALUE, 5), "foreign"),
+                 ({2: "bind-repeat=display-message one", 4: "bind-repeat=display-message two"}, (OWNED_VALUE, 2), "ambiguous"))
+        for aliases, record, state in cases:
+            with self.subTest(aliases=aliases, record=record):
+                self.reset(aliases, record)
+                before_listing, before_record = self.listing(), self.record()
+                self.assertEqual(self.scan()["state"], state)   # exit 1, stderr == FOREIGN, mirror call, nothing changed
+                self.assertEqual(self.listing(), before_listing)
+                self.assertEqual(self.record(), before_record)
+
+    def test_paths_with_spaces_hash_semicolon_and_backslash_install_intact(self):
+        self.load(self.ws.checkout("tag #1;x"))          # installs byte for byte …
+        self.run_alias()                                # … and runs (under the harness's /bin/sh)
+        self.reset()
+        self.load(self.ws.checkout("back\\slash"))       # installs byte for byte; run time is tmux's own limitation (drift)
+        self.assertEqual(self.raw_values(), {1: alias_value(os.path.realpath(os.path.join(self.ws.root, "back\\slash", HELPER)))})
+
+    def test_a_dollar_tmux_would_expand_is_refused_before_any_write_and_other_dollars_stay_literal(self):
+        for name in ("pay$name", "pay${name}", "pay#{x}", "it's"):
+            with self.subTest(name=name):
+                self.reset()
+                before_listing = self.listing()
+                checkout = self.ws.checkout(name)
+                socket = self.ws.socket_path
+                indices = array_indices(before_listing)
+                n = len(self.calls())
+                env = dict(self.ws.env, TMUX=socket + ",1,0")
+                env["PATH"] = os.path.dirname(self.shim) + os.pathsep + env["PATH"]
+                proc = subprocess.run([SH, "-c", SCAN_DUMP, os.path.join(checkout, brharness.ENTRY_POINT)],
+                                      env=env, cwd="/", capture_output=True, timeout=30)
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn("plugin path '" + os.path.realpath(checkout) + "'", proc.stderr.decode("utf-8"))
+                self.assertEqual(self.calls()[n:], gate_calls(socket) + scan_calls(socket, indices)
+                                 + [["-N", "-S", socket] + ["display-message", "-l", proc.stderr.decode("utf-8").rstrip("\n")]])
+                self.assertEqual(self.listing(), before_listing)
+        self.reset()
+        self.load(self.ws.checkout("pay$.load"))         # '$' followed by '.' is literal: installs …
+        self.run_alias()                                # … and runs
+
+    def test_the_alias_runs_the_helper_with_all_five_fields_intact_under_zsh(self):   # G18
+        self.reset()
+        self.scan()
+        session = self.srv.run("list-sessions", "-F", "#{session_name}").stdout.strip()
+        self.srv.run("set", "-t", session, "default-shell", "/usr/bin/zsh")
+        # tmux 3.8a on this host runs run-shell jobs under /bin/sh REGARDLESS of default-shell (probed: session
+        # and global default-shell, conf-time and runtime, attached or not). So the zsh leg rebuilds the EXACT job
+        # line the alias parser produces — tmux's own #{q:} engine expands every field — and hands it to zsh -c:
+        # the quoted fields must reach the REAL adapter intact through a zsh-parsed command line.
+        self.reset()
+        self.scan()
+        session = self.srv.run("list-sessions", "-F", "#{session_name}").stdout.strip()
+        self.srv.run("set", "-t", session, "default-shell", "/usr/bin/zsh")   # G18's lever, honored by other tmux builds
+        inner = "sh '" + self.helper() + "' s#{q:socket_path} k#{q:1} t#{q:2} c#{q:3} x#{q:4}"   # the alias's job line
+        jobline = self.srv.run("run-shell", "-E", 'printf %s "' + inner + '"',
+                               "Left", "rep", "resize-pane -L 2", "").stdout
+        self.assertIn(self.helper(), jobline)   # tmux itself expanded #{q:socket_path} and #{q:1..4}
+        env = dict(self.ws.env)
+        env["PATH"] = os.path.dirname(self.shim) + os.pathsep + env["PATH"]
+        n = len(self.calls())
+        proc = subprocess.run(["/usr/bin/zsh", "-c", jobline], env=env, cwd="/", capture_output=True, timeout=30)
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""), proc.stderr)
+        brharness.wait_until(self.member_line, 10)    # zsh reads /etc/zshenv on startup (2-4 s on this host)
+        self.assertRegex(self.member_line(), r"(?s)^bind-key\s+-r\s+-T rep\s+Left\s+resize-pane -L 2$")
+        self.assertIn("switch-client -T rep", self.srv.run("list-keys", "-1", "-T", "prefix", "--", "Left").stdout)
+        for argv in self.calls()[n:]:
+            self.assertEqual(argv[:3], ["-N", "-S", self.ws.socket_path], argv)
+
+    def test_a_failed_record_write_rolls_the_alias_back_and_names_the_slot(self):
+        for option, written in ((SCAN_RECORD[0], 3), (SCAN_RECORD[1], 4)):
+            with self.subTest(option=option):
+                self.reset()
+                self.install_shim(refuse=option)     # logged, exit 1, never reaches tmux; the rollback does reach it
+                before = self.listing()
+                socket = self.ws.socket_path
+                n = len(self.calls())
+                env = dict(self.ws.env, TMUX=socket + ",1,0")
+                env["PATH"] = os.path.dirname(self.shim) + os.pathsep + env["PATH"]
+                proc = subprocess.run([SH, "-c", SCAN_DUMP, os.path.join(self.checkout, brharness.ENTRY_POINT)],
+                                      env=env, cwd="/", capture_output=True, timeout=30)
+                message = "tmux-bind-repeat: cannot record ownership of command-alias[1] (tmux exit 1); command-alias[1] was removed again"
+                expected_record = ("", "") if option == SCAN_RECORD[0] else (self.value(), "")   # the record is never rolled back: a refused slot write leaves its alias half in place (S1 reads a record without an entry as none)
+                self.assertEqual((proc.returncode, proc.stderr.decode("utf-8")), (1, message + "\n"))
+                head = ["-N", "-S", socket]
+                rollback = head + ["set-option", "-s", "-u", "command-alias[1]"]
+                mirror = head + ["display-message", "-l", message]
+                self.assertEqual(self.calls()[n:], gate_calls(socket) + scan_calls(socket, [])
+                                 + write_calls(socket, 1, self.value())[:written] + [rollback, mirror])
+                self.assertEqual(self.listing(), before)   # nothing left behind
+                self.assertEqual(self.record(), expected_record)
+        # the restore path: an owned+stale claim that fails at the record-slot write puts the OLD value back on the slot
+        with self.subTest(case="owned-stale"):
+            self.reset({1: self.OLD}, record=(self.OLD, 1))
+            self.install_shim(refuse=SCAN_RECORD[1])   # the scan's own record read must stay answerable
+            before = self.listing()
+            socket = self.ws.socket_path
+            indices = array_indices(before)
+            n = len(self.calls())
+            env = dict(self.ws.env, TMUX=socket + ",1,0")
+            env["PATH"] = os.path.dirname(self.shim) + os.pathsep + env["PATH"]
+            proc = subprocess.run([SH, "-c", SCAN_DUMP, os.path.join(self.checkout, brharness.ENTRY_POINT)],
+                                  env=env, cwd="/", capture_output=True, timeout=30)
+            message = "tmux-bind-repeat: cannot record ownership of command-alias[1] (tmux exit 1); command-alias[1] was restored"
+            self.assertEqual((proc.returncode, proc.stderr.decode("utf-8")), (1, message + "\n"))
+            head = ["-N", "-S", socket]
+            restore = head + ["set-option", "-s", "command-alias[1]", self.OLD]
+            mirror = head + ["display-message", "-l", message]
+            self.assertEqual(self.calls()[n:], gate_calls(socket) + scan_calls(socket, indices)
+                             + [head + ["show-options", "-sv", "command-alias[1]"]]   # the owned read
+                             + write_calls(socket, 1, self.value()) + [restore, mirror])
+            self.assertEqual(self.listing(), before)   # the OLD value back on the slot, byte for byte
+            self.assertEqual(self.record(), (self.value(), "1"))   # the record is never rolled back: the fixture's slot half stays, the alias half was overwritten
 
 
 if __name__ == "__main__":
