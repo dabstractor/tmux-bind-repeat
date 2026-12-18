@@ -158,9 +158,11 @@ esac
 # P1.M3.T2.S2: encode the helper path; claim a slot; write the alias and the ownership record.
 # The alias value is a tmux template. tmux expands #{…} when the alias runs (each alias argument shell-quoted), and it
 # ALSO expands $NAME, ${NAME} and #{…} in the value when the alias is parsed (probed on 3.8a: '/x/$HOME/h' ran
-# '/x//home/u/h'). set-option stores the value byte for byte, so the hazard is at use time: a path tmux would rewrite
-# is refused here, before anything is written. The outer string is parsed by the session's default-shell, where only
-# ' quotes everything — so a ' in the path cannot be carried. CR/LF cannot live in an option value.
+# '/x//home/u/h'), AND it format-expands the run-shell argument when the alias is INVOKED: there '#(cmd)' is process
+# substitution, so the embedded command would run at every declaration (BUG-001). set-option stores the value byte
+# for byte, so the hazard is at use time: a path tmux would rewrite is refused here, before anything is written. The
+# outer string is parsed by the session's default-shell, where only ' quotes everything — so a ' in the path cannot
+# be carried. CR/LF cannot live in an option value.
 HELPER=$PLUGIN_DIR/scripts/bind-repeat.sh
 CR=$(printf '\r')   # \r survives command substitution; a trailing LF would not
 LF=$(printf '\nx'); LF=${LF%x}   # 'x' guards the newline against $(…)'s trailing-newline strip
@@ -170,8 +172,8 @@ esac
 case $HELPER in
     *"$CR"*|*"$LF"*) gate_fail "plugin path '$PLUGIN_DIR' contains a line break; move the checkout" ;;
 esac
-if LC_ALL=C printf '%s\n' "$HELPER" | LC_ALL=C grep -q -e '[$][A-Za-z_0-9{]' -e '#{' ; then
-    gate_fail "plugin path '$PLUGIN_DIR' contains '\$NAME', '\${NAME}' or '#{'; tmux would expand it in the command alias; move the checkout"
+if LC_ALL=C printf '%s\n' "$HELPER" | LC_ALL=C grep -q -e '[$][A-Za-z_0-9{]' -e '#{' -e '#(' ; then
+    gate_fail "plugin path '$PLUGIN_DIR' contains '\$NAME', '\${NAME}', '#{' or '#('; tmux would expand it in the command alias; move the checkout"
 fi
 # ALIAS_VALUE: -E merges the helper's stderr into what run-shell shows; without -b run-shell is synchronous and shows
 # the exit status. Passed as one argv element: tmux never re-parses it.

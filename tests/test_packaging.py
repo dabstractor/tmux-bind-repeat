@@ -189,7 +189,15 @@ class OutputDisciplineTests(RealServerCase):
         self.assertGreater(len(calls), 5)
         prefix = "-N -S %s " % self.ws.socket_path
         self.assertTrue(all(c.startswith(prefix) for c in calls), calls)
-        self.assertFalse([c for c in calls if "display-message" in c and "-l" in c], calls)   # no message line
+        # No display-message -l (the mirror) on a successful load. The flag is matched as a whole
+        # space-separated word: a bare "-l" substring also matches ordinary socket paths (brharness-l…),
+        # which flagged the harmless gate probe `display-message -p '#{q:pid}'` whenever the workspace's
+        # mkdtemp suffix happened to start with 'l' (probed: flaky once per ~37 runs).
+        self.assertFalse(
+            [c for c in calls
+             if "display-message" in c.split(" ") and "-l" in c.split(" ")],
+            calls,
+        )   # no message line
         self.assertEqual((len(self.ours()), self.read(READY), self.read(SLOT)), (1, "1", self.read(SLOT)))
         self.assertEqual(self.alias_at(self.read(SLOT)).count("bind-repeat="), 1)
 

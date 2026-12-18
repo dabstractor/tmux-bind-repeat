@@ -1,0 +1,107 @@
+{
+  "schema": 1,
+  "kind": "subtask",
+  "item": "P1.M1.T1.S1",
+  "started": "2026-12-18T10:38:10Z",
+  "finished": "2026-12-18T10:38:10Z",
+  "outcome": "failed",
+  "exit_code": 1,
+  "result_file": "/home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/P1M1T1S1/checks/subtask-20261218-053810-123292332.json",
+  "checks": [
+    {
+      "name": "shell-syntax",
+      "command": "sh -n bind_repeat.tmux && sh -n scripts/bind-repeat.sh && sh -n validate.sh",
+      "required": true,
+      "stage": "subtask",
+      "outcome": "failed",
+      "reason": "exit 127",
+      "exit_code": 127,
+      "attempts": 1,
+      "attempts_detail": [
+        {
+          "outcome": "failed",
+          "reason": "exit 127",
+          "exit_code": 127,
+          "duration_s": 0.021
+        }
+      ],
+      "duration_s": 0.021,
+      "log": "plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/checks/logs/shell-syntax-20261218103810233217.log",
+      "tail": "sh: validate.sh: No such file or directory\n",
+      "log_bytes": 43,
+      "started": "2026-12-18T10:38:10Z",
+      "finished": "2026-12-18T10:38:10Z"
+    },
+    {
+      "name": "shellcheck",
+      "command": "shellcheck -x bind_repeat.tmux scripts/bind-repeat.sh validate.sh",
+      "required": true,
+      "stage": "subtask",
+      "outcome": "failed",
+      "reason": "exit 2",
+      "exit_code": 2,
+      "attempts": 1,
+      "attempts_detail": [
+        {
+          "outcome": "failed",
+          "reason": "exit 2",
+          "exit_code": 2,
+          "duration_s": 0.176
+        }
+      ],
+      "duration_s": 0.176,
+      "log": "plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/checks/logs/shellcheck-20261218103810254644.log",
+      "tail": "validate.sh: validate.sh: openBinaryFile: does not exist (No such file or directory)\n",
+      "log_bytes": 85,
+      "started": "2026-12-18T10:38:10Z",
+      "finished": "2026-12-18T10:38:10Z"
+    },
+    {
+      "name": "test-suite",
+      "command": "python3 -B -m unittest discover -s tests -p 'test_*.py' -v",
+      "required": true,
+      "stage": "final",
+      "outcome": "deferred",
+      "reason": "stage_final",
+      "exit_code": null,
+      "attempts": 0,
+      "duration_s": 0.0,
+      "log": "",
+      "tail": ""
+    }
+  ],
+  "summary": "2 failed, 1 deferred",
+  "failed": [
+    "shell-syntax",
+    "shellcheck"
+  ],
+  "interrupted": [],
+  "deferred": [
+    "test-suite"
+  ],
+  "not_run": [],
+  "optional_failed": [],
+  "verified": false,
+  "blockers": [
+    {
+      "check": "shell-syntax",
+      "command": "sh -n bind_repeat.tmux && sh -n scripts/bind-repeat.sh && sh -n validate.sh",
+      "outcome": "failed",
+      "reason": "exit 127",
+      "exit_code": 127,
+      "attempts": 1,
+      "log": "plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/checks/logs/shell-syntax-20261218103810233217.log",
+      "tail": "sh: validate.sh: No such file or directory\n"
+    },
+    {
+      "check": "shellcheck",
+      "command": "shellcheck -x bind_repeat.tmux scripts/bind-repeat.sh validate.sh",
+      "outcome": "failed",
+      "reason": "exit 2",
+      "exit_code": 2,
+      "attempts": 1,
+      "log": "plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/checks/logs/shellcheck-20261218103810254644.log",
+      "tail": "validate.sh: validate.sh: openBinaryFile: does not exist (No such file or directory)\n"
+    }
+  ]
+}

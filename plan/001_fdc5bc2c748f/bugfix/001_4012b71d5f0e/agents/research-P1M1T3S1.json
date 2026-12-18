@@ -1,0 +1,18 @@
+{
+  "role": "research",
+  "item": "P1.M1.T3.S1",
+  "key": "P1M1T3S1",
+  "agent": "piz",
+  "session": "prd-research-P1M1T3S1",
+  "tag": "research-P1M1T3S1-1978061",
+  "cwd": "/home/dustin/.config/tmux/plugins/tmux-bind-repeat",
+  "prompt_file": "/home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/agents/research-P1M1T3S1.prompt.md",
+  "started": 1797589673,
+  "artifacts": [
+    "The item's PRP: /home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/P1M1T3S1/PRP.md",
+    "Research notes: /home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/P1M1T3S1/research/",
+    "Task tree: /home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/tasks.json",
+    "Static part of your kickoff prompt: /home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/agents/_template-research.md"
+  ],
+  "args": []
+}

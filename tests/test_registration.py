@@ -752,7 +752,7 @@ class WriteTests(ScanCase):
         self.assertEqual(self.raw_values(), {1: alias_value(os.path.realpath(os.path.join(self.ws.root, "back\\slash", HELPER)))})
 
     def test_a_dollar_tmux_would_expand_is_refused_before_any_write_and_other_dollars_stay_literal(self):
-        for name in ("pay$name", "pay${name}", "pay#{x}", "it's"):
+        for name in ("pay$name", "pay${name}", "pay#{x}", "pay#(x)", "it's"):
             with self.subTest(name=name):
                 self.reset()
                 before_listing = self.listing()
@@ -1365,6 +1365,52 @@ class FileFailureTests(ProductCase):
         self.assertEqual((cp.returncode, cp.stdout, cp.stderr), (0, "", ""))
 
 
+class PathSubstitutionTests(ProductCase):
+    """BUG-001: '#(cmd)' in the checkout path is tmux process substitution. Where the path travels inside a run-shell
+    argument (the TPM mimic and the explicit recipe — exactly like a real TPM conf line), tmux format-expands the
+    argument BEFORE execution (probed on 3.8a: run-shell touching 'x#(touch M)y' runs M and touches 'xy'), so the
+    command may run at that layer before the plugin entry — nothing the plugin controls prevents it, and the entry
+    never even runs there. The PLUGIN contract, proven on the direct path: the gate refuses '#(' before ANY write, so
+    no alias ever exists, no declaration can invoke the embedded command through the plugin, and its marker never
+    appears; the refusal is on stderr and mirrored to the message line."""
+
+    def test_a_checkout_under_a_hash_paren_path_is_refused_and_never_runs_the_command(self):
+        decl = self.fixture("bind-repeat a alpha 'display-message ok'\n", name="substituted.conf")
+        # The run-shell recipes: the odd path is INSIDE the run-shell argument, so tmux expands '#(' at that layer.
+        run_marker = self.ws.path("MARKER-AT-RUN-SHELL-LAYER")   # may be created by tmux itself, never by the plugin
+        run_checkout = self.ws.checkout("px#(touch %s)y" % run_marker)
+        self.fresh_client()
+        out = self.srv.load_entrypoint("tpm", run_checkout, declarations=decl)   # the mimic discards and swallows
+        self.assertEqual((out["stdout"], out["stderr"]), ("", ""))
+        self.assertEqual((self.ready(), self.slot()), ("", ""))                  # no readiness, no record
+        self.assertNotIn("bind-repeat=", self.srv.run("show-options", "-s", "command-alias").stdout)
+        self.assertEqual(self.table("alpha"), "")                                # nothing bound
+        self.assert_silent()                                                     # and the plugin printed nothing
+        self.fresh_client()
+        with self.assertRaises(brharness.HarnessError):                          # the explicit recipe is non-zero too
+            self.srv.load_entrypoint("explicit", run_checkout, declarations=decl)
+        self.assertEqual((self.ready(), self.slot()), ("", ""))
+        self.assertNotIn("bind-repeat=", self.srv.run("show-options", "-s", "command-alias").stdout)
+        self.assertEqual(self.table("alpha"), "")
+        self.assert_silent()                                # nothing painted here: the entry never runs at that layer
+        # The direct path: the entry as a program — no run-shell layer, so the gate's refusal is the plugin's own.
+        direct_marker = self.ws.path("MARKER")              # never created: the no-execution proof
+        direct_checkout = self.ws.checkout("px#(touch %s)y" % direct_marker)
+        direct = os.path.realpath(direct_checkout)
+        self.fresh_client()
+        self.checkout = direct_checkout                     # by_hand()/entry() follow it
+        proc = self.by_hand()
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("tmux-bind-repeat: plugin path '%s' contains" % direct, proc.stderr)
+        self.assertIn("'#('", proc.stderr)
+        line = self.message_line("plugin path '%s' contains" % direct, "'#('")   # the message-line mirror
+        self.assertIn("'#('", line)
+        self.assertEqual((self.ready(), self.slot()), ("", ""))                  # still nothing written
+        self.assertNotIn("bind-repeat=", self.srv.run("show-options", "-s", "command-alias").stdout)
+        self.assertEqual(self.table("alpha"), "")                                # the declaration never bound anything
+        self.assertFalse(os.path.exists(direct_marker), "the plugin ran '#(touch …)'")
+
+
 class TroubleshootingTests(unittest.TestCase):
     """P1.M3.T3.S3: the README's troubleshooting table answers the two startup symptoms the PRD names (PRD §5) and
     says where a TPM user finds a file failure (G1, G12: readiness is alias usability only)."""
@@ -1375,6 +1421,7 @@ class TroubleshootingTests(unittest.TestCase):
         self.assertIn("| `unknown command: bind-repeat` on startup only |", table)
         self.assertIn("`show-options -s command-alias`", table)
         self.assertIn("synchronously", table)
+        self.assertIn("(or a line break, or `$NAME`, `${NAME}`, `#{` or `#(`)", table)
         self.assertIn("| `tmux-bind-repeat: failed to source PATH: …` in the message line at startup (TPM) or on stderr |", table)
         self.assertIn("`@bind-repeat-ready` is `1`", table)
         self.assertIn("| Group remains after editing |", table)
