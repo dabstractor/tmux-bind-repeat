@@ -514,7 +514,7 @@
           "type": "Milestone",
           "id": "P1.M4",
           "title": "Behavioral verification of the real product",
-          "status": "Planned",
+          "status": "Ready",
           "description": "SPEC checklist 3: tests/test_input.py and tests/test_registration.py prove BR1–BR9 against a real client and a native control.",
           "tasks": [
             {
@@ -586,7 +586,7 @@
               "type": "Task",
               "id": "P1.M4.T2",
               "title": "Registration, reload, errors and isolation (tests/test_registration.py)",
-              "status": "Planned",
+              "status": "Ready",
               "description": "SPEC fixtures 'Empty config', 'Invalid and adversarial arguments', 'Ownership and error paths', 'Hot path and portability'; BR1, BR7, BR8, BR9.",
               "subtasks": [
                 {
@@ -614,7 +614,7 @@
                   "type": "Subtask",
                   "id": "P1.M4.T2.S2",
                   "title": "Invalid and adversarial input including foreign alias and sentinel guard",
-                  "status": "Researching",
+                  "status": "Complete",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M4.T2.S1"
@@ -633,7 +633,7 @@
                   "type": "Subtask",
                   "id": "P1.M4.T2.S3",
                   "title": "Ownership/error paths, two servers, concurrency, hot-path trace",
-                  "status": "Planned",
+                  "status": "Ready",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M4.T2.S1"
@@ -651,14 +651,14 @@
               "type": "Task",
               "id": "P1.M4.T3",
               "title": "Native control comparison for repeat timing (BR4)",
-              "status": "Planned",
+              "status": "Ready",
               "description": "SPEC fixture 'Native control pair vs generated pair': vary delays incl. zero; observe table before/after timeout with bounded waits; no stale reset of a newer table.",
               "subtasks": [
                 {
                   "type": "Subtask",
                   "id": "P1.M4.T3.S1",
                   "title": "Generated pair vs hand-written pair across delays; timeout; no stale reset",
-                  "status": "Planned",
+                  "status": "Ready",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M4.T1.S1",
