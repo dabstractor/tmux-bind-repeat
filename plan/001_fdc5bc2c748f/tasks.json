@@ -11,7 +11,7 @@
           "type": "Milestone",
           "id": "P1.M1",
           "title": "Isolated harness and native mechanism proof",
-          "status": "Researching",
+          "status": "Complete",
           "description": "SPEC checklist item 1–2: build the safe harness first and prove the two-binding expansion with a hand-written native control before any product code.",
           "tasks": [
             {
@@ -91,7 +91,7 @@
               "type": "Task",
               "id": "P1.M1.T2",
               "title": "Hand-written native control pair (tests/test_control.py, no product code)",
-              "status": "Researching",
+              "status": "Complete",
               "description": "SPEC checklist 2: use a disposable server and a pair of hand-written native bindings as the control; prove the mechanism before writing the adapter.",
               "subtasks": [
                 {
@@ -116,7 +116,7 @@
                   "type": "Subtask",
                   "id": "P1.M1.T2.S2",
                   "title": "Control: expiry, initial vs repeat intervals incl. zero, root shortcut",
-                  "status": "Researching",
+                  "status": "Complete",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M1.T2.S1",
@@ -151,7 +151,7 @@
                   "type": "Subtask",
                   "id": "P1.M2.T1.S1",
                   "title": "Parse and validate the five tagged alias fields",
-                  "status": "Planned",
+                  "status": "Researching",
                   "story_points": 1,
                   "dependencies": [],
                   "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §4: the helper receives exactly five argv elements s<socket> k<key> t<table> c<command> x<extra>; absent and empty 4th alias arguments are indistinguishable (sentinel 'x' alone); a missing COMMAND arrives as 'c'; a nonempty extra arrives as 'xextra'. SPEC step 4: fixed prefixes, strip one char, validate each tag, exactly five.\n2. INPUT: None (new file scripts/bind-repeat.sh).\n3. LOGIC: Write failing tests in tests/test_adapter.py that run the script directly with argv and a PATH-shim tmux (logs argv to a file). Implement POSIX sh (set -u, no arrays/[[/local): parse_fields '$@' sets SOCKET KEY TABLE COMMAND EXTRA; die() prints 'tmux-bind-repeat: <problem>; expected bind-repeat KEY TABLE ...COMMAND...; <remedy>' to stderr and exits 1 on argc!=5, unknown tag prefix, empty s/k/t, empty or blank-only c, or non-empty EXTRA; never act on rejected input (shim shows zero tmux calls). Errors print KEY/TABLE and lengths only — never the COMMAND text.\n4. OUTPUT: Validated variables and die() used by P1.M2.T1.S2/S3 and P1.M2.T2.\n5. DOCS: none — no user-facing/config/API surface change (test infrastructure only).",
