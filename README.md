@@ -30,6 +30,25 @@ The file is separate on purpose: tmux must know the alias **before it parses the
 
 Optional: [Tubular](https://github.com/dabstractor/tubular-tmux) can style these tables. [tmux-soft-close](https://github.com/dabstractor/tmux-soft-close) is a separate project; **never** put a destructive operation in a repeat group by accident.
 
+## Installation
+
+tmux 3.8 or newer on Unix with `/bin/sh`. The plugin needs no Python, Bash, TPM or status line.
+
+**With TPM:** declare the plugin **before** your existing TPM runner and keep only that one runner, where it is. Install with your normal TPM chord (normally prefix + `I`), then reload the config. The file option is optional; it lets TPM stay the last line. Use an absolute path after tmux expands `$HOME`.
+
+```tmux
+set -g @plugin 'dabstractor/tmux-bind-repeat'
+set -g @bind-repeat-file "$HOME/.config/tmux/repeat-keys.conf"
+# Later, as usual: run '~/.tmux/plugins/tpm/tpm'
+```
+
+**Without TPM:** clone the release into the path below, then load it synchronously. The `run-shell` line is also the explicit-source alternative when you need precise ordering after other plugins. Choose **one** file-loading method, not both — a second load is harmless (one alias), but there is no reason for two.
+
+```tmux
+run-shell '~/.config/tmux/plugins/tmux-bind-repeat/bind_repeat.tmux'
+source-file ~/.config/tmux/repeat-keys.conf
+```
+
 ## Public interface
 
 | Option | Scope | Meaning |

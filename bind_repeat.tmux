@@ -2,6 +2,9 @@
 # tmux-bind-repeat entry point: a /bin/sh program run by TPM or by run-shell '<plugin>/bind_repeat.tmux'.
 # Never source-file it (tmux would parse it as configuration) and never run it outside a tmux server.
 # Step 1 (P1.M3.T1.S1): resolve the plugin directory and the invoking server; fail closed without one.
+#   Flow: resolve plugin dir and invoking socket (fail: stderr only) -> t() / gate_fail (stderr + message line)
+#   -> recursion guard -> capability gate -> scan and classify the alias -> encode path, claim slot,
+#   write alias + record + readiness -> confirm by read-back -> optional declarations file. Exit 0, no output.
 set -u
 
 TMUX_BIN=tmux   # looked up on PATH at call time, like the adapter the alias runs; every call goes through t()
@@ -149,7 +152,7 @@ fi
 # The slot logic that follows relies on a known state; anything else is a bug, so stop before anything is written.
 case $ALIAS_STATE in
     none|owned|foreign|changed|ambiguous) ;;
-    *) fail "internal error: unexpected alias state '$ALIAS_STATE'" ;;
+    *) gate_fail "internal error: unexpected alias state '$ALIAS_STATE'" ;;
 esac
 
 # P1.M3.T2.S2: encode the helper path; claim a slot; write the alias and the ownership record.
