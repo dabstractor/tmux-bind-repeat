@@ -1,0 +1,24 @@
+--- plan/001_fdc5bc2c748f/P1M5T4S1/supervisor/PRP.before-decision_1.md	2026-12-18 04:06:25.283856948 -0500
++++ plan/001_fdc5bc2c748f/P1M5T4S1/PRP.md	2026-12-18 04:08:17.143358327 -0500
+@@ -378,3 +378,21 @@
+ - ❌ Do not alter the four PRD tmux blocks or the pinned recipe lines (unit tests fail).
+ - ❌ Do not claim a minimum Python version, a newer tmux, or any OS the matrix did not execute.
+ - ❌ Do not add features, options, rows or sections "for completeness"; remove or mark unproven claims instead.
++
++## Supervisor Amendments
++
++2026-12-18 — supervisor, round 1 (procedural; scope, tasks, success criteria unchanged).
++
++- **The `failed to source PATH: …` row is settled — bare `PATH:` is canonical.** README L146 keeps the
++  suite-pinned wording (tests/test_registration.py::TroubleshootingTests L1378 pins it byte-exact; the suite's
++  `REFUSED` fragments use the same spelling). Do NOT restyle it to `<PATH>`, do NOT touch the test.
++- **The checker's diagnostics check was corrected by the supervisor** (not by you): its placeholder split now also
++  treats the bare `PATH` of that one message as a wildcard, exactly like `…` and `<placeholder>`. It was a false
++  positive — the message does exist in bind_repeat.tmux L327 as `failed to source $FILE: …`. The check is not
++  weakened: all 13 quoted messages are still verified against the scripts. Current verdict on HEAD: `README_CONSISTENCY_OK (52 ok, 2 warn)`, exit 0.
++  The rule "do not edit the checker" still binds you; the supervisor edit is the only exception and is already done.
++- **No human decision is needed on this row.** Drop the "HUMAN DECISION NEEDED" / "one gate stays red" paragraph and
++  drift item 6 from the result; keep drift items 1–5 for P1.M5.T4.S2. Report the outcome as a normal success.
++- **Tree state:** your README work is already committed as `529f4ca` (hooks ran, clean). Leave that commit alone —
++  do not amend, re-commit or add anything. Level 4's "only ` M README.md`" expectation is therefore met by an
++  empty `git status --porcelain` outside `plan/`; say so in the result.
