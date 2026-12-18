@@ -528,7 +528,7 @@
                   "type": "Subtask",
                   "id": "P1.M4.T1.S1",
                   "title": "Two groups, two clients: entry, direction change, nonmember, pane delivery",
-                  "status": "Ready",
+                  "status": "Complete",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M3.T4.S1",
@@ -547,7 +547,7 @@
                   "type": "Subtask",
                   "id": "P1.M4.T1.S2",
                   "title": "Native prefix, custom root-to-prefix dispatcher, prefix during repeat, copy mode",
-                  "status": "Planned",
+                  "status": "Researching",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M4.T1.S1"
