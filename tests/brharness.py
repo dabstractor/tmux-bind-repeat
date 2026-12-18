@@ -16,6 +16,13 @@ and records the server's identity; stop() tears down through ``kill-session`` on
 owned socket plus a bounded wait that escalates to SIGTERM on the recorded pid only,
 then removes the socket file tmux leaves behind.
 
+``PtyClient`` attaches a real tmux client on a private pty (``pty.fork()`` plus
+``execve(tmux -N -S <sock> -f <conf> -u attach-session -t <session>)`` with its own TERM
+and no ``TMUX*`` variable) so keystrokes pass through tmux's tty key parser; the recorder
+helpers (``start_recorder``/``pane_bytes``/``clear_pane_bytes``) capture the raw bytes a
+pane receives through ``stty raw -echo; cat >> pane.bin``. Every observation is a bounded
+monotonic-deadline wait, never a fixed sleep.
+
 Environment hook: BRHARNESS_TMUX may be set to the absolute path of a tmux
 binary to test against; otherwise tmux is discovered via PATH at import. When
 no usable tmux binary can be found, importing this module raises RuntimeError
@@ -23,14 +30,20 @@ so the whole suite fails loudly at load time — a missing binary must be a
 clear failure for the full suite, never a per-test opt-out.
 """
 
+import fcntl
 import glob
 import os
 import pathlib
+import pty
+import select
+import shlex
 import shutil
 import signal
 import stat
+import struct
 import subprocess
 import tempfile
+import termios
 import time
 
 
@@ -134,6 +147,20 @@ STOP_TIMEOUT = 5.0
 POLL_INTERVAL = 0.01
 ASSERT_PANE_TIMEOUT = 2.0
 IDENTITY_FORMAT = "#{pid}|#{socket_path}|#{session_id}|#{pane_pid}"  # '|' cannot occur in the fields; tmux emits real tabs as underscores
+
+CLIENT_TERM = "xterm-256color"
+OBSERVE_TIMEOUT = 5.0  # one bound for attach/read_until/wait_table/recorder readiness
+PANE_FILE = "pane.bin"
+RECORDER_COMMAND = "stty raw -echo; cat >> %s"
+RECORDER_LEADER = "sh"  # #{pane_current_command} leads with the sh -c wrapper from pane start
+TABLES_FORMAT = "#{client_name} #{client_key_table}"  # space-separated: LANG=C rewrites tabs to '_'
+READ_CHUNK = 65536
+
+
+def ctrl(letter):
+    """The control byte for a letter: ctrl('b') == b'\\x02' (C-b). The harness itself
+    never hardcodes the prefix key; tests that need it spell it with ctrl()."""
+    return bytes([ord(letter.upper()) & 0x1F])
 
 
 def pid_alive(pid):
@@ -389,3 +416,337 @@ class Server:
                 % (actual, expected)
             )
         return actual
+
+    # --- recorder and observers (S3) ------------------------------------------------
+
+    def recorder_command(self):
+        """The raw-mode recorder pane command; the path is absolute inside the workspace."""
+        return RECORDER_COMMAND % shlex.quote(os.path.join(self._root, PANE_FILE))
+
+    def start_recorder(self, conf_lines=()):
+        """start() with the recorder pane; readiness is the recorder FILE existing (the
+        shell opens it for >> only after stty raw -echo has run), not pane_current_command."""
+        self.start(conf_lines, self.recorder_command())
+        self.assert_pane(RECORDER_LEADER)
+        if not wait_until(
+            lambda: os.path.exists(os.path.join(self._root, PANE_FILE)), OBSERVE_TIMEOUT
+        ):
+            raise HarnessError(
+                "brharness: recorder file never appeared; is the pane running %r?"
+                % self.recorder_command()
+            )
+        return self
+
+    def pane_bytes(self):
+        """The raw bytes the recorder pane has received so far."""
+        path = os.path.join(self._root, PANE_FILE)
+        if not os.path.exists(path):
+            raise HarnessError(
+                "brharness: no recorder file at %s; start the server with start_recorder()" % path
+            )
+        with open(path, "rb") as recorded:
+            return recorded.read()
+
+    def clear_pane_bytes(self):
+        """Truncate the recorder file (safe: the recorder's `cat >>` is O_APPEND and
+        keeps writing at the new end)."""
+        path = os.path.join(self._root, PANE_FILE)
+        if not os.path.exists(path):
+            raise HarnessError(
+                "brharness: no recorder file at %s; start the server with start_recorder()" % path
+            )
+        with open(path, "wb"):
+            pass
+
+    def trace(self):
+        """Value of the @trace user option; '' while unset (rc 1 'invalid option')."""
+        cp = self.run("show-options", "-gv", "@trace", check=False)
+        return cp.stdout.strip() if cp.returncode == 0 else ""
+
+    def tables(self):
+        """{client_name: key_table} for every client on the owned socket; {} when none."""
+        out = {}
+        for line in self.run("list-clients", "-F", TABLES_FORMAT).stdout.splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                out[parts[0]] = parts[1]
+        return out
+
+
+class PtyClient:
+    """A real tmux client on its own pty: pty.fork() + execve(tmux -N -S <sock> -f
+    <conf> -u attach-session -t <session>) with the server's child env plus TERM and no
+    TMUX* variable. Keystrokes pass through tmux's tty key parser (control mode would
+    bypass it). Every wait is a monotonic-deadline loop; no thread, no fixed sleep."""
+
+    def __init__(self, server, *, term=CLIENT_TERM, rows=PANE_HEIGHT, cols=PANE_WIDTH):
+        self._server = server
+        self._term = term
+        self._rows = rows
+        self._cols = cols
+        self.pid = None  # our forked child, once attach() forked it
+        self.tty = None  # '/dev/pts/N' == #{client_name} of this client
+        self.name = None  # the client name while it exists
+        self.exit_status = None  # raw waitpid status once reaped
+        self.attached = False  # True only between a successful attach() and detach()/exit
+        self._master = None
+        self._buf = bytearray()
+        self._eof = False
+
+    # -- attach ----------------------------------------------------------------------
+
+    def attach(self, timeout=OBSERVE_TIMEOUT):
+        """Fork the client and wait (bounded) until tmux lists it and it has switched
+        the pty to raw mode at the requested size; returns self or refuses."""
+        if self.pid is not None:
+            raise HarnessError(
+                "brharness: client already attached or attaching (pid %d)" % self.pid
+            )
+        srv = self._server
+        if getattr(srv, "conf_path", None) is None:
+            # conf_path survives stop(): a stopped server is still forked so the client's
+            # own 'no server running' error is quoted; only a Server that never saw
+            # start() is refused here, before any fork.
+            raise HarnessError("brharness: server is not started; call start() first")
+        env = dict(srv._env)
+        env["TERM"] = self._term
+        for key in FORBIDDEN_ENV:
+            env.pop(key, None)
+        argv = [srv.tmux, "-N", "-S", srv.socket, "-f", getattr(srv, "conf_path", ""),
+                "-u", "attach-session"]
+        if getattr(srv, "session_id", None):
+            argv += ["-t", srv.session_id]
+        pid, master = pty.fork()
+        if pid == 0:  # child: fd 0 is the slave, the master is closed here; never raise
+            try:
+                winsz = struct.pack("HHHH", self._rows, self._cols, 0, 0)
+                fcntl.ioctl(0, termios.TIOCSWINSZ, winsz)  # a fresh pty is 0x0
+                os.execve(srv.tmux, argv, env)
+            except BaseException:
+                os._exit(127)
+        self.pid, self._master = pid, master
+        self._buf, self._eof = bytearray(), False
+        self.tty = os.ptsname(master)
+        deadline = time.monotonic() + timeout
+        while True:
+            self._drain()
+            status = self._reap(0)  # exited before being listed? ('no server running' ...)
+            if status is not None:
+                raise HarnessError(
+                    "brharness: client exited (status %d) before attaching: %s"
+                    % (status, self._tail())
+                )
+            try:
+                listed = self.tty in srv.tables()
+            except HarnessError:
+                listed = False  # server/socket gone: the reap above reports the real cause
+            if listed and self._raw():
+                break
+            if time.monotonic() >= deadline:
+                self._hangup()
+                self._reap(timeout)
+                raise HarnessError(
+                    "brharness: client not listed within %.1fs: %s" % (timeout, self._tail())
+                )
+            time.sleep(POLL_INTERVAL)
+        self.name = self.tty
+        want = "%dx%d" % (self._cols, self._rows)
+        if not wait_until(lambda: self._size() == want, timeout):
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", self._rows, self._cols, 0, 0))
+            if not wait_until(lambda: self._size() == want, timeout):  # one SIGWINCH retry
+                self._hangup()
+                self._reap(timeout)
+                raise HarnessError(
+                    "brharness: client is %s, not %s" % (self._size() or "unknown", want)
+                )
+        self.attached = True
+        return self
+
+    # -- keystrokes and observations ---------------------------------------------------
+
+    def send(self, data):
+        """Write bytes (or a UTF-8 str) to the client's terminal input; returns the count."""
+        if not self.attached:
+            raise HarnessError("brharness: send() needs an attached client")
+        data = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+        self._drain()
+        if self._eof and self._reap(0) is not None:
+            raise HarnessError(
+                "brharness: client exited (status %d); cannot send" % self.exit_status
+            )
+        try:
+            written, view = 0, memoryview(data)
+            while view:
+                n = os.write(self._master, view)
+                written, view = written + n, view[n:]
+        except OSError as e:
+            raise HarnessError("brharness: cannot write to the client: %s" % e) from None
+        return written
+
+    def read_until(self, pattern, timeout=OBSERVE_TIMEOUT):
+        """Drain the master until `pattern` appears; return and consume the bytes up to
+        and including the match (later bytes stay buffered for the next call)."""
+        if self._master is None:
+            raise HarnessError("brharness: read_until() needs a client")
+        pattern = pattern.encode("utf-8") if isinstance(pattern, str) else bytes(pattern)
+        if not pattern:
+            raise HarnessError("brharness: read_until() needs a nonempty pattern")
+        deadline = time.monotonic() + timeout
+        while True:
+            self._drain()
+            found = self._buf.find(pattern)
+            if found >= 0:
+                end = found + len(pattern)
+                out = bytes(self._buf[:end])
+                del self._buf[:end]
+                return out
+            if self._eof or self._reap(0) is not None:  # EIO (Linux) or reaped (portable)
+                self._reap(0.5)  # EIO can beat the zombie by a few ms: record the status
+                self._drain()
+                raise HarnessError(
+                    "brharness: client exited (status %s) before %r appeared; received: %s"
+                    % (self.exit_status, pattern, self._tail())
+                )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise HarnessError(
+                    "brharness: %r not seen within %.1fs; received tail: %s"
+                    % (pattern, timeout, self._tail())
+                )
+            select.select([self._master], [], [], min(remaining, 0.1))
+
+    def wait_table(self, name, timeout=OBSERVE_TIMEOUT):
+        """Poll the client's key table until it equals `name`; returns the elapsed
+        seconds (the measured entry/expiry time)."""
+        if not self.attached:
+            raise HarnessError("brharness: wait_table() needs an attached client")
+        started = time.monotonic()
+        last = None
+        while True:
+            self._drain()
+            last = self._server.tables().get(self.name)  # server gone -> propagate
+            if last == name:
+                return time.monotonic() - started
+            if (self._eof or self._reap(0) is not None) and last is None:
+                raise HarnessError(
+                    "brharness: client exited (status %s) while waiting for table %r"
+                    % (self.exit_status, name)
+                )
+            if time.monotonic() - started >= timeout:
+                raise HarnessError(
+                    "brharness: client %s is in table %r, never %r within %.1fs"
+                    % (self.name, last, name, timeout)
+                )
+            time.sleep(POLL_INTERVAL)
+
+    # -- teardown ----------------------------------------------------------------------
+
+    def detach(self, timeout=OBSERVE_TIMEOUT):
+        """detach-client -t <name> (never the prefix key), then bounded reap; hang-up is
+        the only escalation."""
+        if self.pid is None:
+            raise HarnessError("brharness: detach() needs a client")
+        if self._reap(0) is not None:  # already exited: only record
+            self.name = None
+            return
+        try:
+            self._server.run("detach-client", "-t", self.name)
+        except HarnessError:
+            pass  # a dead server cannot detach; the bounded wait below still reaps
+        if not wait_until(lambda: self._reap(0) is not None, timeout):
+            self._hangup()
+            if self._reap(timeout) is None:
+                raise HarnessError(
+                    "brharness: client pid %d survived detach-client and hang-up" % self.pid
+                )
+        self.name = None
+
+    def close(self):
+        """Idempotent teardown: detach if attached, hang up, then — our own forked child
+        only — SIGTERM as the last resort; ends with the child reaped and the master closed."""
+        if self.attached:
+            try:
+                self.detach()
+            except HarnessError:
+                pass
+        if self.pid is not None and self._reap(0) is None:
+            self._hangup()
+            if self._reap(OBSERVE_TIMEOUT) is None:
+                os.kill(self.pid, signal.SIGTERM)  # our own forked child ONLY
+                if self._reap(OBSERVE_TIMEOUT) is None:
+                    raise HarnessError(
+                        "brharness: client pid %d survived hang-up and SIGTERM" % self.pid
+                    )
+        self._hangup()
+        self.attached = False
+        self.name = None
+
+    # -- private helpers -----------------------------------------------------------------
+
+    def _drain(self):
+        """Read everything currently available from the master; EIO/EOF -> self._eof."""
+        while self._master is not None and not self._eof:
+            if not select.select([self._master], [], [], 0)[0]:
+                return
+            try:
+                chunk = os.read(self._master, READ_CHUNK)
+            except OSError:
+                self._eof = True  # slave closed: EOF, not an error to propagate
+                return
+            if not chunk:
+                self._eof = True
+                return
+            self._buf += chunk
+
+    def _reap(self, timeout):
+        """waitpid status once the child exited and was reaped; None while running."""
+        if self.pid is None or self.exit_status is not None:
+            return self.exit_status
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                pid, status = os.waitpid(self.pid, os.WNOHANG)
+            except ChildProcessError:
+                return None  # reaped elsewhere (should not happen): unknown
+            if pid == self.pid:
+                self.exit_status = status
+                self.attached = False  # 'attached' spans attach()..detach()/exit only
+                return status
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(POLL_INTERVAL)
+
+    def _hangup(self):
+        """Drain once more, then close the master (hang-up is the only escalation)."""
+        self._drain()
+        if self._master is not None:
+            try:
+                os.close(self._master)
+            except OSError:
+                pass
+            self._master = None
+
+    def _listed(self):
+        return self.tty in self._server.tables()
+
+    def _raw(self):
+        """True once the client switched the pty to raw mode (one shared termios per pty)."""
+        try:
+            lflag = termios.tcgetattr(self._master)[3]
+        except (termios.error, OSError):
+            return True
+        return not (lflag & (termios.ICANON | termios.ECHO))
+
+    def _size(self):
+        """'<w>x<h>' reported for our client, or '' when it is not listed."""
+        for line in self._server.run(
+            "list-clients", "-F", "#{client_name} #{client_width}x#{client_height}"
+        ).stdout.splitlines():
+            parts = line.split()
+            if parts and parts[0] == self.tty:
+                return parts[1]
+        return ""
+
+    def _tail(self):
+        """The last received bytes, for error messages."""
+        return repr(bytes(self._buf[-200:]))
