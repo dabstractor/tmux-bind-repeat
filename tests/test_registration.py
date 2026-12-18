@@ -9,11 +9,18 @@ recording PATH shim proves. Loaded for real on a private server (brharness) from
 whose path contains spaces, through both README recipes, it is silent, binds nothing (BR1) and
 every tmux call it makes — none yet; P1.M3.T1.S2 adds the gate — names the invoking socket.
 source-file of the entry installs nothing: it is a program, not configuration.
+
+P1.M3.T1.S2 adds the gate: MIN_SUPPORTED='3.8' compared as an integer tuple, then five context-free
+read-only checks (command-alias array, #{q:}, run-shell arguments, #{q:N} escaping with -E). Any
+refusal is one stderr line mirrored into the message line, exit 1, and happens before any set-option
+or bind-key. The shims are gate-aware: direct execution answers from scripted files; the server-side
+shim delegates only read-only calls on the owned socket.
 """
 
 import glob
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -30,8 +37,38 @@ MALFORMED = "tmux-bind-repeat: no tmux server context (TMUX is malformed); load 
 BASHISMS = re.compile(r"\blocal\b|\[\[[^:]|\beval\b|\bdeclare\b|\bread -a\b|\$\{[A-Za-z_]+//")
 # Runs the entry with $0 = ARGV0 and, at shell exit (even after the entry's own exit), dumps the resolved values
 # and issues one real t call through the shim. Concatenation only: '%' formatting would collapse ${TMUX%%,*}.
-DUMP = 'trap \'printf "%s\\0%s" "${PLUGIN_DIR-}" "${SOCKET-}"; t display-message -p probe\' 0; . "$0"'
+DUMP = 'trap \'printf "%s\\0%s" "${PLUGIN_DIR-}" "${SOCKET-}"; t display-message -p probe 1>&2\' 0; . "$0"'
 MALFORMED_TRIPLES = (",", ",1,0", "abc", "abc,1", "abc,1,", "a,,0", "a,b,c,d")
+
+MIN = "3.8"
+VERSION = "tmux-bind-repeat: tmux %s is not supported (need >= 3.8)\n"
+UNDETERMINED = "tmux-bind-repeat: cannot determine the tmux version (tmux -V printed '%s'); tmux >= 3.8 is required\n"
+NO_ALIAS_OPTION = "tmux-bind-repeat: tmux 3.8a has no 'command-alias' array option; tmux >= 3.8 is required\n"
+NO_Q = "tmux-bind-repeat: tmux 3.8a does not know the #{q:} shell escape; tmux >= 3.8 is required\n"
+NO_ARGS = "tmux-bind-repeat: tmux 3.8a does not pass arguments to run-shell; tmux >= 3.8 is required\n"
+NO_ESCAPE = "tmux-bind-repeat: tmux 3.8a does not accept run-shell -E with escaped arguments; tmux >= 3.8 is required\n"
+READ_ONLY = {"-V", "show-options", "display-message", "run-shell"}   # the only command words the gate may issue
+PROBE = ["display-message", "-p", "probe"]
+# Logs every call, then answers command word $4 from <answers>/$4.out (printed) and $4.rc (exit status); else exit 0.
+# A "display-message -l" refusal mirror is never answered: a real display-message -l with no attached client is
+# silent, and the refusal and failed-check tests need that stdout to stay empty. The scripted answers serve the
+# gate's -p checks; DUMP's trap probe redirects its own stdout, so its answer never pollutes the dumped values.
+GATE_SHIM = ('#!/bin/sh\n'
+             '{{ printf \'%s\\0\' "$@"; printf \'\\n\'; }} >> "{log}"\n'
+             'cmd=${{4-}}\n'
+             '[ ! -f "{answers}/$cmd.out" ] || [ "${{5-}}" = "-l" ] || printf \'%s\\n\' "$(cat "{answers}/$cmd.out")"\n'
+             '[ ! -f "{answers}/$cmd.rc" ] || exit "$(cat "{answers}/$cmd.rc")"\n'
+             'exit 0\n')
+
+
+def gate_calls(socket):
+    """The gate's exact five server calls, in order: the complete read-only sequence (no set/bind anywhere)."""
+    head = ["-N", "-S", socket]
+    return [head + ["-V"],
+            head + ["show-options", "-s", "command-alias"],
+            head + ["display-message", "-p", "#{q:pid}"],
+            head + ["run-shell", 'test "#{1}" = x', "x"],
+            head + ["run-shell", "-E", 'printf %s "#{q:1}"', "a b"]]
 
 
 def read_log(path):
@@ -56,8 +93,28 @@ class EntryFileTests(unittest.TestCase):
         self.assertIsNone(BASHISMS.search(code), BASHISMS.search(code))
 
 
-class ContextTests(AdapterCase):
-    """Direct execution with the recording tmux shim first on PATH: no server, no socket, nothing to reach."""
+class GateCase(AdapterCase):
+    """AdapterCase with the shim replaced by GATE_SHIM: a test scripts what the server answers."""
+
+    def setUp(self):
+        super().setUp()
+        self.answers = self.ws.path("answers")
+        os.mkdir(self.answers)
+        with open(self.ws.path("shim", "tmux"), "w", encoding="utf-8") as handle:
+            handle.write(GATE_SHIM.format(log=self.log, answers=self.answers))
+        self.answer("-V", out="3.8a")                # a passing server by default
+        self.answer("display-message", out="4242")   # #{q:pid}: any nonempty answer passes the q: check
+        self.answer("run-shell", out="a\\ b")         # the -E escape check compares stdout exactly
+
+    def answer(self, cmd, out=None, rc=None):
+        for ext, value in (("out", out), ("rc", rc)):
+            if value is not None:
+                with open(os.path.join(self.answers, cmd + "." + ext), "w", encoding="utf-8") as handle:
+                    handle.write(str(value) + "\n")
+
+    def reset_log(self):
+        if os.path.exists(self.log):
+            os.remove(self.log)
 
     def run_entry(self, tmux="<unset>", argv0=None):
         """The real file as a program (exec bit + shebang, as TPM and run-shell run it) in the whitelist env (== env -u TMUX)."""
@@ -75,6 +132,13 @@ class ContextTests(AdapterCase):
         self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (1, b"", message.encode("utf-8")))
         self.assertEqual(self.tmux_argv(), [])   # the diagnostic came BEFORE any tmux call
 
+    def assert_calls(self, expected):
+        self.assertEqual(self.tmux_argv(), expected)   # argv lists include the -N -S socket prefix
+
+
+class ContextTests(GateCase):
+    """Direct execution with the recording tmux shim first on PATH: no server, no socket, nothing to reach."""
+
     def test_direct_execution_without_tmux_fails_closed_before_any_tmux_call(self):
         self.assert_fails_closed(self.run_entry(), UNSET)
         self.assert_fails_closed(self.run_entry(tmux=""), UNSET)
@@ -89,12 +153,10 @@ class ContextTests(AdapterCase):
     def test_a_valid_triple_is_accepted_silently_and_names_only_that_socket(self):
         for socket in ("abc", self.ws.path("s ocket.sock")):
             with self.subTest(socket=socket):
-                if os.path.exists(self.log):
-                    os.remove(self.log)
+                self.reset_log()
                 proc = self.run_entry(tmux=socket + ",603788,0")
                 self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
-                for argv in self.tmux_argv():   # none yet (P1.M3.T1.S2 adds the gate); any call must name the socket
-                    self.assertEqual(argv[:3], ["-N", "-S", socket], argv)
+                self.assert_calls(gate_calls(socket))   # the gate ran, read-only, and nothing else
 
     def test_unresolvable_plugin_directory_fails_closed(self):
         proc = self.run_entry(tmux="abc,1,0", argv0="/etc/passwd/bind_repeat.tmux")
@@ -132,7 +194,7 @@ class ContextTests(AdapterCase):
                 socket = self.ws.path("s ocket.sock")
                 plugin_dir, resolved = self.dump(entry, socket + ",603788,0")   # cwd=/ : $PWD is irrelevant
                 self.assertEqual((plugin_dir, resolved), (os.path.realpath(directory), socket))
-                self.assertEqual(self.tmux_argv(), [["-N", "-S", socket, "display-message", "-p", "probe"]])
+                self.assertEqual(self.tmux_argv(), gate_calls(socket) + [["-N", "-S", socket] + PROBE])   # gate, then the trap's probe
 
 
 class RegistrationCase(unittest.TestCase):
@@ -143,18 +205,36 @@ class RegistrationCase(unittest.TestCase):
         ws = brharness.Workspace()
         self.addCleanup(ws.close)
         self.ws = ws
+        self.real_tmux = shutil.which("tmux", path=ws.env["PATH"])   # before the shim dir is prepended below
         shim_dir = ws.path("shim")
         os.mkdir(shim_dir)
+        self.shim = os.path.join(shim_dir, "tmux")
         self.log = ws.path("tmux.argv")
-        with open(os.path.join(shim_dir, "tmux"), "w", encoding="utf-8") as shim:   # log path baked in: jobs carry no extra env
-            shim.write('#!/bin/sh\n{ printf \'%s\\0\' "$@"; printf \'\\n\'; } >> "' + self.log + '"\nexit 0\n')
-        os.chmod(os.path.join(shim_dir, "tmux"), 0o755)
+        self.install_shim(None)   # log path baked in: jobs carry no extra env
         env = ws.env
         env["PATH"] = shim_dir + os.pathsep + env["PATH"]
         self.srv = brharness.Server(ws.socket_path, env=env, root=ws.root)
         self.addCleanup(self.srv.stop)
         self.srv.start([], "sleep 60")
         self.checkout = ws.checkout()
+
+    def install_shim(self, version=None):
+        """Server-side shim. version=None: delegate ONLY the gate's read-only commands issued with
+        -N -S <owned socket> to the real tmux (so a real server answers the gate); a version string:
+        answer -V with `tmux <version>`, nothing else. Everything is logged; nothing else ever reaches
+        a binary."""
+        prefix = ['#!/bin/sh\n', '{ printf \'%s\\0\' "$@"; printf \'\\n\'; } >> "' + self.log + '"\n']
+        if version is None:
+            owned = '"-N -S ' + self.ws.socket_path + ' %s"'
+            pattern = "|".join(owned % word for word in ("show-options", "display-message", "run-shell"))
+            lines = prefix + ['case "$1 $2 $3 $4" in "-N -S ' + self.ws.socket_path + ' -V"|' + pattern
+                              + ') exec ' + self.real_tmux + ' "$@" ;; esac\n', 'exit 0\n']
+        else:
+            lines = prefix + ['case " $* " in *" -V "*) printf \'tmux %s\\n\' ' + shlex.quote(version) + ' ;; esac\n',
+                              'exit 0\n']
+        with open(self.shim, "w", encoding="utf-8") as handle:
+            handle.write("".join(lines))
+        os.chmod(self.shim, 0o755)
 
     def calls(self):
         return read_log(self.log)
@@ -188,6 +268,100 @@ class LoadTests(RegistrationCase):
         self.assertNotEqual(cp.returncode, 0)   # tmux parses it as configuration: unknown commands, nothing installed
         self.assertEqual(self.keys(), before)
         self.assertEqual(self.calls(), [])
+
+
+class GateTests(GateCase):
+    """Direct execution with scripted answers: no server, no socket, nothing to reach."""
+
+    def mirror(self, text):
+        return ["display-message", "-l", text.rstrip("\n")]
+
+    def test_older_tmux_is_refused_before_any_binding(self):
+        for reported in ("3.4", "3.7c"):
+            with self.subTest(reported=reported):
+                self.reset_log()
+                self.answer("-V", out=reported)
+                proc = self.run_entry(tmux="abc,1,0")
+                self.assertEqual((proc.returncode, proc.stdout), (1, b""))
+                self.assertEqual(proc.stderr, (VERSION % reported).encode("utf-8"))
+                self.assert_calls([["-N", "-S", "abc", "-V"]] + [["-N", "-S", "abc"] + self.mirror(VERSION % reported)])
+
+    def test_the_floor_and_newer_pass_by_integer_tuple(self):
+        for reported in ("3.8", "3.8a", "3.9", "3.10", "4.0", "next-3.9"):   # 3.10 > 3.8 only as a tuple
+            with self.subTest(reported=reported):
+                self.reset_log()
+                self.answer("-V", out=reported)
+                proc = self.run_entry(tmux="abc,1,0")
+                self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
+                self.assert_calls(gate_calls("abc"))
+
+    def test_unparseable_version_output_fails_closed(self):
+        for out, rc, printed in (("tmux garbage", None, "tmux garbage"), ("", None, "nothing"), (None, 127, "nothing")):
+            with self.subTest(out=out, rc=rc):
+                self.reset_log()
+                self.answer("-V", out=out, rc=rc)
+                proc = self.run_entry(tmux="abc,1,0")
+                message = UNDETERMINED % printed
+                self.assertEqual((proc.returncode, proc.stdout), (1, b""))
+                self.assertEqual(proc.stderr, message.encode("utf-8"))
+                self.assert_calls([["-N", "-S", "abc", "-V"], ["-N", "-S", "abc"] + self.mirror(message)])
+
+    def test_each_failed_check_aborts_with_its_message_and_no_binding(self):
+        head = ["-N", "-S", "abc"]
+        cases = ((("show-options", "rc", 1), NO_ALIAS_OPTION, 1),
+                 (("display-message", "out", ""), NO_Q, 2),
+                 (("run-shell", "rc", 1), NO_ARGS, 3),
+                 (("run-shell", "out", ""), NO_ESCAPE, 4))
+        for (cmd, kind, value), message, passed in cases:
+            with self.subTest(cmd=cmd, kind=kind):
+                self.reset_log()
+                self.answer(cmd, **{kind: value})
+                proc = self.run_entry(tmux="abc,1,0")
+                self.assertEqual((proc.returncode, proc.stdout), (1, b""))
+                self.assertEqual(proc.stderr, message.encode("utf-8"))
+                self.assert_calls(gate_calls("abc")[:passed + 1] + [head + self.mirror(message)])   # the failing call logs too: no later check, nothing mutating
+                for ext in ("out", "rc"):   # strip the override: the next subTest needs the clean defaults
+                    override = os.path.join(self.answers, cmd + "." + ext)
+                    if os.path.exists(override):
+                        os.remove(override)
+                self.answer("-V", out="3.8a")                # the default answers back for the next subTest
+                self.answer("display-message", out="4242")
+                self.answer("run-shell", out="a\\ b")
+
+
+class GateLoadTests(RegistrationCase):
+    def assert_gate_only(self, calls):
+        self.assertEqual([argv[3] for argv in calls], ["-V", "show-options", "display-message", "run-shell", "run-shell"])
+        for argv in calls:
+            self.assertEqual(argv[:3], ["-N", "-S", self.ws.socket_path], argv)   # never a default server
+            self.assertIn(argv[3], READ_ONLY, argv)
+
+    def test_the_real_server_at_the_floor_passes_the_gate_through_both_recipes(self):
+        before = self.keys()
+        for recipe in ("tpm", "explicit"):
+            with self.subTest(recipe=recipe):
+                n = len(self.calls())
+                result = self.srv.load_entrypoint(recipe, self.checkout)
+                self.assertEqual((result["stdout"], result["stderr"]), ("", ""))
+                self.assertEqual(self.keys(), before)
+                self.assert_gate_only(self.calls()[n:])
+
+    def test_an_older_tmux_answer_refuses_on_a_real_server_and_binds_nothing(self):
+        before = self.keys()
+        self.install_shim("3.4")
+        refusal = [["-V"], ["display-message", "-l", "tmux-bind-repeat: tmux 3.4 is not supported (need >= 3.8)"]]
+        for recipe in ("explicit", "tpm"):
+            with self.subTest(recipe=recipe):
+                n = len(self.calls())
+                if recipe == "explicit":
+                    with self.assertRaises(brharness.HarnessError):   # the job's exit 1 propagates
+                        self.srv.load_entrypoint(recipe, self.checkout)
+                else:
+                    self.srv.load_entrypoint(recipe, self.checkout)   # the mimic swallows it: still no harm
+                self.assertEqual([argv[3:] for argv in self.calls()[n:]], refusal)
+                for argv in self.calls()[n:]:
+                    self.assertEqual(argv[:3], ["-N", "-S", self.ws.socket_path], argv)
+        self.assertEqual(self.keys(), before)
 
 
 if __name__ == "__main__":

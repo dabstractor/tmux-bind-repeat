@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "kind": "subtask",
+  "item": "P1.M3.T1.S2",
+  "started": "2026-12-18T02:33:26Z",
+  "finished": "2026-12-18T02:33:26Z",
+  "outcome": "not_run",
+  "exit_code": 0,
+  "result_file": "/home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/P1M3T1S2/checks/subtask-20261217-213326-634991402.json",
+  "checks": [],
+  "note": "no checks configured (.prd/checks.json) — nothing was verified by the pipeline",
+  "summary": "nothing to run",
+  "failed": [],
+  "interrupted": [],
+  "deferred": [],
+  "not_run": [],
+  "optional_failed": [],
+  "verified": false,
+  "blockers": []
+}
