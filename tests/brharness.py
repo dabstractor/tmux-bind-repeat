@@ -391,8 +391,9 @@ class Server:
                 int(identity[3]),
             )
             shell = self.run("show-options", "-gv", "default-shell").stdout.strip()
-        except HarnessError as e:
-            # exit-empty killed the server mid-check: the pane command ended at once.
+        except (HarnessError, ValueError) as e:
+            # exit-empty killed the server mid-check: the pane command ended at once. A ValueError is the same
+            # death observed a moment later: the read succeeded but #{pane_pid} already expanded to nothing.
             self.pid = self.socket_path = self.session_id = self.pane_pid = None
             self._unlink_socket()
             raise HarnessError(

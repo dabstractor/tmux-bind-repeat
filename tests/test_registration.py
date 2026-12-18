@@ -412,10 +412,24 @@ class GateTests(GateCase):
                 self.assert_calls([["-N", "-S", "abc"] + GUARD_READ, ["-N", "-S", "abc", "-V"]]
                                   + [["-N", "-S", "abc"] + self.mirror(VERSION % reported)])
 
+    def test_a_foreign_version_scheme_is_refused_by_the_floor_before_any_probe(self):
+        # BUG-002: "tmux openbsd-7.6" was read as (7, 6) >= (3, 8) and reached the probes. MAJOR.MINOR is now anchored
+        # (optional "tmux ", optional "next-", digits at the very start); any other prefix is refused by the floor —
+        # also "foo-3.9", a number that would pass the floor AND the probes — with the same three calls as the 3.4 refusal.
+        for out, reported in (("openbsd-7.6", "openbsd-7.6"), ("tmux openbsd-7.6", "openbsd-7.6"), ("foo-3.9", "foo-3.9")):
+            with self.subTest(out=out):
+                self.reset_log()
+                self.answer("-V", out=out)   # the scripted shim prints this verbatim: both spellings are covered
+                proc = self.run_entry(tmux="abc,1,0")
+                self.assertEqual((proc.returncode, proc.stdout), (1, b""))
+                self.assertEqual(proc.stderr, (VERSION % reported).encode("utf-8"))
+                self.assert_calls([["-N", "-S", "abc"] + GUARD_READ, ["-N", "-S", "abc", "-V"]]
+                                  + [["-N", "-S", "abc"] + self.mirror(VERSION % reported)])   # no probe, no scan, no write
+
     def test_the_floor_and_newer_pass_by_integer_tuple(self):
         self.answer("show-options", out=alias_value(os.path.realpath(os.path.join(ROOT, HELPER))))   # the confirm read is answered
         self.answer_confirm()
-        for reported in ("3.8", "3.8a", "3.9", "3.10", "4.0", "next-3.9"):   # 3.10 > 3.8 only as a tuple
+        for reported in ("3.8", "3.8a", "3.9", "3.10", "4.0", "next-3.9", "tmux 3.8a", "tmux next-3.9"):   # 3.10 > 3.8 only as a tuple
             with self.subTest(reported=reported):
                 self.reset_log()
                 self.answer("-V", out=reported)
@@ -426,7 +440,8 @@ class GateTests(GateCase):
                                   + [["-N", "-S", "abc"] + FILE_READ])
 
     def test_unparseable_version_output_fails_closed(self):
-        for out, rc, printed in (("tmux garbage", None, "tmux garbage"), ("", None, "nothing"), (None, 127, "nothing")):
+        for out, rc, printed in (("tmux 7", None, "tmux 7"),   # a bare major is no MAJOR.MINOR: still "cannot determine"
+                                 ("tmux garbage", None, "tmux garbage"), ("", None, "nothing"), (None, 127, "nothing")):
             with self.subTest(out=out, rc=rc):
                 self.reset_log()
                 self.answer("-V", out=out, rc=rc)
@@ -496,6 +511,24 @@ class GateLoadTests(RegistrationCase):
         self.install_shim("3.4")
         refusal = [GUARD_READ,
                    ["-V"], ["display-message", "-l", "tmux-bind-repeat: tmux 3.4 is not supported (need >= 3.8)"]]
+        for recipe in ("explicit", "tpm"):
+            with self.subTest(recipe=recipe):
+                n = len(self.calls())
+                if recipe == "explicit":
+                    with self.assertRaises(brharness.HarnessError):   # the job's exit 1 propagates
+                        self.srv.load_entrypoint(recipe, self.checkout)
+                else:
+                    self.srv.load_entrypoint(recipe, self.checkout)   # the mimic swallows it: still no harm
+                self.assertEqual([argv[3:] for argv in self.calls()[n:]], refusal)
+                for argv in self.calls()[n:]:
+                    self.assertEqual(argv[:3], ["-N", "-S", self.ws.socket_path], argv)
+        self.assertEqual(self.keys(), before)
+
+    def test_a_foreign_version_scheme_refuses_on_a_real_server_and_binds_nothing(self):
+        before = self.keys()
+        self.install_shim("openbsd-7.6")   # the shim answers -V with "tmux openbsd-7.6" and nothing else
+        refusal = [GUARD_READ,
+                   ["-V"], ["display-message", "-l", "tmux-bind-repeat: tmux openbsd-7.6 is not supported (need >= 3.8)"]]
         for recipe in ("explicit", "tpm"):
             with self.subTest(recipe=recipe):
                 n = len(self.calls())
@@ -1427,6 +1460,18 @@ class TroubleshootingTests(unittest.TestCase):
         self.assertIn("| Group remains after editing |", table)
         self.assertIn("`tmux unbind-key -q -T <TABLE> <KEY>` and `tmux unbind-key -q -T prefix <KEY>`", table)
         self.assertIn("never clear a shared table", table)
+
+    def test_the_version_refusal_row_and_the_floor_paragraph_name_unreadable_version_schemes(self):
+        # BUG-002 docs: the floor message is also what an unreadable tmux -V scheme gets; the README says so.
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+        rows = [line for line in lines if line.startswith("| `tmux-bind-repeat: tmux <version> is not supported")]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertIn("`tmux openbsd-7.6`", rows[0])   # the cause column names the foreign scheme
+        self.assertIn("scheme", rows[0])
+        paragraph = [line for line in lines if line.startswith("**Why tmux 3.8a.**")]
+        self.assertEqual(len(paragraph), 1, paragraph)
+        self.assertIn("`tmux openbsd-7.6`", paragraph[0])
 
 
 # --- P1.M4.T2.S1: cold start via both recipes, nondefault path, untouched HOME (BR1/BR7/BR9) ----

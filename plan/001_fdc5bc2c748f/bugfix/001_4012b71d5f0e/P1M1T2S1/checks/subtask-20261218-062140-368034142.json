@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "kind": "subtask",
+  "item": "P1.M1.T2.S1",
+  "started": "2026-12-18T11:21:40Z",
+  "finished": "2026-12-18T11:21:40Z",
+  "outcome": "passed",
+  "exit_code": 0,
+  "result_file": "/home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/P1M1T2S1/checks/subtask-20261218-062140-368034142.json",
+  "checks": [
+    {
+      "name": "shell-syntax",
+      "command": "sh -n bind_repeat.tmux && sh -n scripts/bind-repeat.sh && sh -n validate.sh",
+      "required": true,
+      "stage": "subtask",
+      "outcome": "passed",
+      "reason": "",
+      "exit_code": 0,
+      "attempts": 1,
+      "attempts_detail": [
+        {
+          "outcome": "passed",
+          "reason": "",
+          "exit_code": 0,
+          "duration_s": 0.011
+        }
+      ],
+      "duration_s": 0.011,
+      "log": "plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/checks/logs/shell-syntax-20261218112140440965.log",
+      "tail": "",
+      "log_bytes": 0,
+      "started": "2026-12-18T11:21:40Z",
+      "finished": "2026-12-18T11:21:40Z"
+    },
+    {
+      "name": "shellcheck",
+      "command": "shellcheck -x bind_repeat.tmux scripts/bind-repeat.sh validate.sh",
+      "required": true,
+      "stage": "subtask",
+      "outcome": "passed",
+      "reason": "",
+      "exit_code": 0,
+      "attempts": 1,
+      "attempts_detail": [
+        {
+          "outcome": "passed",
+          "reason": "",
+          "exit_code": 0,
+          "duration_s": 0.168
+        }
+      ],
+      "duration_s": 0.168,
+      "log": "plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/checks/logs/shellcheck-20261218112140451998.log",
+      "tail": "",
+      "log_bytes": 0,
+      "started": "2026-12-18T11:21:40Z",
+      "finished": "2026-12-18T11:21:40Z"
+    },
+    {
+      "name": "test-suite",
+      "command": "python3 -B -m unittest discover -s tests -p 'test_*.py' -v",
+      "required": true,
+      "stage": "final",
+      "outcome": "deferred",
+      "reason": "stage_final",
+      "exit_code": null,
+      "attempts": 0,
+      "duration_s": 0.0,
+      "log": "",
+      "tail": ""
+    }
+  ],
+  "summary": "2 passed, 1 deferred",
+  "failed": [],
+  "interrupted": [],
+  "deferred": [
+    "test-suite"
+  ],
+  "not_run": [],
+  "optional_failed": [],
+  "verified": true,
+  "blockers": []
+}

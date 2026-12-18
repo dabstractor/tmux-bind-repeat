@@ -65,14 +65,27 @@ esac
 
 check_capabilities() {
     # Context-free and read-only: a server that cannot answer is refused here, before any set-option or bind-key.
-    gate_version=$(t -V) || gate_version=''   # "tmux 3.8a"; -V never contacts the server, -N -S are harmless
+    # tmux -V output is read as: an optional "tmux " prefix, an optional "next-" (the master build), then MAJOR.MINOR at
+    # the very start, then any suffix. Accepted schemes: 3.8, 3.8a, 3.9, 3.10, 4.0, next-3.9 and their "tmux "-prefixed
+    # spellings; MAJOR.MINOR is compared as the integer tuple (3, 10) > (3, 8), never as a float or a string.
+    # MAJOR.MINOR behind any other prefix (OpenBSD's in-tree "tmux openbsd-7.6", "foo-3.9") is a different versioning
+    # scheme: refused here with the floor message, never misread as (7, 6) >= (3, 8) and diagnosed by a probe.
+    # Output with no MAJOR.MINOR at all ("tmux garbage", nothing, rc 127) cannot be determined.
+    gate_version=$(t -V) || gate_version=''   # -V never contacts the server; -N -S are harmless
     gate_reported=${gate_version#tmux }        # what the user saw from tmux -V, e.g. 3.8a or next-3.9
-    gate_major=$(printf '%s\n' "$gate_version" | LC_ALL=C sed -E 's/^[^0-9]*([0-9]+)\..*$/\1/')
-    gate_minor=$(printf '%s\n' "$gate_version" | LC_ALL=C sed -E 's/^[^0-9]*[0-9]+\.([0-9]+).*$/\1/')
-    if ! { [ "${gate_major:-x}" -ge 0 ] 2>/dev/null && [ "${gate_minor:-x}" -ge 0 ] 2>/dev/null; }; then
+    gate_scheme=${gate_reported#next-}         # the optional "next-" dropped: MAJOR.MINOR must start here
+    gate_rest=$(printf '%s\n' "$gate_scheme" | LC_ALL=C sed -E 's/^[0-9]+\.[0-9]+//')
+    [ "$gate_rest" != "$gate_scheme" ] || gate_scheme=''   # sed left it unchanged: no MAJOR.MINOR at the start
+    if [ -z "$gate_scheme" ]; then
+        # Not anchored. A MAJOR.MINOR somewhere else is a foreign scheme; none at all cannot be determined.
+        gate_any=$(printf '%s\n' "$gate_reported" | LC_ALL=C sed -E 's/[0-9]+\.[0-9]+//')
+        [ "$gate_any" = "$gate_reported" ] || \
+            gate_fail "tmux $gate_reported is not supported (need >= $MIN_SUPPORTED)"
         gate_fail "cannot determine the tmux version (tmux -V printed '${gate_version:-nothing}'); tmux >= $MIN_SUPPORTED is required"
     fi
-    min_major=$(printf '%s\n' "$MIN_SUPPORTED" | LC_ALL=C sed -E 's/^([0-9]+)\..*$/\1/')
+    gate_major=$(printf '%s\n' "$gate_scheme" | LC_ALL=C sed -E 's/^([0-9]+)\.[0-9]+.*$/\1/')
+    gate_minor=$(printf '%s\n' "$gate_scheme" | LC_ALL=C sed -E 's/^[0-9]+\.([0-9]+).*$/\1/')
+    min_major=$(printf '%s\n' "$MIN_SUPPORTED" | LC_ALL=C sed -E 's/^([0-9]+)\..*$/\1/')   # unchanged from here on
     min_minor=$(printf '%s\n' "$MIN_SUPPORTED" | LC_ALL=C sed -E 's/^[0-9]+\.([0-9]+)$/\1/')
     if ! { [ "$gate_major" -gt "$min_major" ] || { [ "$gate_major" -eq "$min_major" ] && [ "$gate_minor" -ge "$min_minor" ]; }; }; then
         gate_fail "tmux $gate_reported is not supported (need >= $MIN_SUPPORTED)"
