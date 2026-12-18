@@ -25,6 +25,8 @@ SHIM = '#!/bin/sh\n{ printf \'%s\\0\' "$@"; printf \'\\n\'; } >> "$TMUX_SHIM_LOG
 DUMP = '. "$0" "$@"; printf \'%s\\0\' "$SOCKET" "$KEY" "$TABLE" "$COMMAND" "$EXTRA"'
 # The only tmux call the P1.M2.T1.S3 validators may make: reading the server's default key table.
 PROBE = ["-N", "-S", None, "show-options", "-gv", "key-table"]
+# The P1.M2.T2.S1 install calls that follow the probe for an accepted declaration.
+INSTALL = ("bind-key", "list-keys")
 SHAPE = re.compile(
     r"^tmux-bind-repeat: (?P<problem>[^\n]+); "
     r"expected bind-repeat KEY TABLE \.\.\.COMMAND\.\.\.; (?P<remedy>[^\n]+)\n$"
@@ -82,6 +84,10 @@ class AdapterCase(unittest.TestCase):
         return [argv for argv in self.tmux_argv()
                 if not (len(argv) == 6 and argv[:2] == PROBE[:2] and argv[3:] == PROBE[3:])]
 
+    def install_calls(self):
+        """tmux invocations that are neither the probe nor a P1.M2.T2 install call (bind-key, list-keys)."""
+        return [argv for argv in self.other_calls() if len(argv) < 4 or argv[3] not in INSTALL]
+
     def assert_rejected(self, args, problem_fragment, secret=None):
         """Exit 1, empty stdout, the three-segment diagnostic with `problem_fragment`, zero tmux calls, and
         (when `secret` is given) the command text nowhere in the message."""
@@ -103,7 +109,7 @@ class FieldProtocolTests(AdapterCase):
                      fields(command="resize-pane -L 2; display-message ok", socket="/tmp/br s.sock")):
             proc = self.run_adapter(args)
             self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""), args)
-        self.assertEqual(self.other_calls(), [])  # P1.M2.T1.S2/S3 install nothing; P1.M2.T2 adds the bind-key calls
+        self.assertEqual(self.install_calls(), [])  # the probe, then the P1.M2.T2.S1 install calls, nothing else
 
     def test_valid_fields_are_set_verbatim(self):
         never = self.ws.path("never-created")
@@ -157,12 +163,14 @@ class FieldProtocolTests(AdapterCase):
 
     def test_command_text_is_never_executed(self):
         marker = self.ws.path("never-created")
-        self.assertEqual(self.run_adapter(fields(command="touch " + marker)).returncode, 0)  # installed later, not run
+        # rejections first so their strict whole-log check (assert_rejected) sees a fresh shim log; the accepted
+        # declaration (probe, bind-key, list-keys) runs last and is checked with install_calls() below.
         self.assert_rejected(fields(command="touch " + marker, extra="oops"), "unexpected extra argument")
         self.assert_rejected(["/tmp/br.sock", "kLeft", "tresize-repeat", "ctouch " + marker, "x"],
                              "field 1 has tag '/' (expected 's')")
+        self.assertEqual(self.run_adapter(fields(command="touch " + marker)).returncode, 0)  # installed later, not run
         self.assertFalse(os.path.exists(marker))
-        self.assertEqual(self.other_calls(), [])  # the key-table probe only
+        self.assertEqual(self.install_calls(), [])  # the probe and the P1.M2.T2.S1 install calls only
 
 
 if __name__ == "__main__":

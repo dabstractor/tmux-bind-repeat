@@ -62,10 +62,13 @@ class TableValidationTests(AdapterCase):
             before = len(self.tmux_argv())   # the shim log accumulates within a test
             proc = self.run_adapter(fields(table=table))
             self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""), table)
-            self.assertEqual(self.tmux_argv()[before:], [PROBE_ARGV], table)   # exactly one call: the key-table read
+            calls = self.tmux_argv()[before:]   # the key-table read, then the P1.M2.T2.S1 install pair
+            self.assertEqual(calls[0], PROBE_ARGV, table)
+            self.assertEqual([argv[3] for argv in calls], ["show-options", "bind-key", "list-keys"], table)
             self.assertEqual(self.read_back(table), [table, "Left", "resize-pane -L 2", ""], table)
         self.assertEqual(self.run_adapter(fields(table="alpha", socket="/tmp/br s.sock")).returncode, 0)
-        self.assertEqual(self.tmux_argv()[-1][:4], ["-N", "-S", "/tmp/br s.sock", "show-options"])
+        probes = [argv for argv in self.tmux_argv() if argv[3] == "show-options"]   # the last declaration's probe
+        self.assertEqual(probes[-1][:4], ["-N", "-S", "/tmp/br s.sock", "show-options"])
 
     def test_invalid_tables_are_rejected_by_name_before_tmux(self):
         for table in ("-x", "-", "--", "a b", "a;b", "a.b", "a/b", "a'b", "a$b", "#{x}", "a,b", "ab=", "a+b", "a\\b"):
@@ -128,7 +131,7 @@ class TableValidationTests(AdapterCase):
             self.assertNotIn("resize-pane -L 2; display-message", text)  # COMMAND text is never echoed
         proc = self.run_adapter(fields(table="beta", command="set-option -ag @secret X"))
         self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
-        self.assertNotIn(b"secret", open(self.log, "rb").read() if os.path.exists(self.log) else b"")
+        self.assertNotIn(b"secret", proc.stdout + proc.stderr)  # bind-key argv carries COMMAND; diagnostics never do
 
 
 if __name__ == "__main__":

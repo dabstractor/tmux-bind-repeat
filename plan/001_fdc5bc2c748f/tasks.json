@@ -209,7 +209,7 @@
                   "type": "Subtask",
                   "id": "P1.M2.T2.S1",
                   "title": "Group binding: bind-key -r -T TABLE -- KEY COMMAND",
-                  "status": "Researching",
+                  "status": "Complete",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M2.T1.S2",
@@ -226,7 +226,7 @@
                   "type": "Subtask",
                   "id": "P1.M2.T2.S2",
                   "title": "Prefix dispatcher with escaped separators and partial-failure reporting",
-                  "status": "Planned",
+                  "status": "Ready",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M2.T2.S1"

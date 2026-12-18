@@ -32,7 +32,7 @@ class KeyValidationTests(AdapterCase):
         argv = [SH, "-c", DUMP_KEY, SCRIPT] + fields(key=key)
         proc = subprocess.run(argv, env=self.env, capture_output=True, timeout=10)
         self.assertEqual((proc.returncode, proc.stderr), (0, b""), proc.stdout)
-        self.assertEqual(self.other_calls(), [])  # P1.M2.T1.S3 reads the default key table once
+        self.assertEqual(self.install_calls(), [])  # the probe, then the P1.M2.T2.S1 install calls
         return proc.stdout.decode().split("\0")
 
     def test_keys_pass_through_unchanged(self):

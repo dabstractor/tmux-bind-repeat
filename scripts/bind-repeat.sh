@@ -102,4 +102,21 @@ validate_command() {
 
 validate_table
 validate_command
-# P1.M2.T2: the two bind-key calls go here (always -- "$KEY_ARG"; pass "$TABLE" and "$COMMAND" verbatim).
+# P1.M2.T2.S1: the group binding (the repeatable member). P1.M2.T2.S2: the prefix dispatcher goes here.
+bind_member() {
+    # bind_member -> installs TABLE[KEY] -> COMMAND (-r) and proves it is listed. COMMAND is ONE argv element (the
+    # user's tmux command list, separators included); it is never split or re-parsed here, never echoed in a diagnostic.
+    case $COMMAND in
+        ';') die "unsupported COMMAND (length 1) for KEY '$KEY' TABLE '$TABLE': a lone ';' is a tmux command separator and would unbind the key" \
+             "write a tmux command such as 'resize-pane -L 2', or two joined by ';', e.g. bind-repeat $KEY $TABLE 'resize-pane -L 2; display-message done'" ;;
+    esac
+    TMUX_ERR=$(tmux -N -S "$SOCKET" bind-key -r -T "$TABLE" -- "$KEY_ARG" "$COMMAND" 2>&1) || \
+        die "cannot bind KEY '$KEY' in TABLE '$TABLE' (tmux exit $?): ${TMUX_ERR:-tmux printed no message}" \
+            "check that '$KEY' is a tmux key name and '$TABLE' is a table of your own; see the README troubleshooting table"
+    TMUX_LINE=$(tmux -N -S "$SOCKET" list-keys -1 -T "$TABLE" -- "$KEY_ARG" 2>&1) || \
+        die "cannot confirm KEY '$KEY' in TABLE '$TABLE' after bind-key (tmux exit $?): ${TMUX_LINE:-tmux printed no message}" \
+            "check that 'tmux list-keys -1 -T $TABLE' works on this server; see the README troubleshooting table"
+}
+
+bind_member
+# P1.M2.T2.S2: the prefix dispatcher goes here (bind-key -T prefix -- "$KEY_ARG" switch-client -T "$TABLE" \; send-keys -K \; refresh-client).
