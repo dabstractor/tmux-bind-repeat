@@ -1,0 +1,18 @@
+{
+  "role": "research",
+  "item": "P1.M3.T3.S3",
+  "key": "P1M3T3S3",
+  "agent": "piz",
+  "session": "prd-research-P1M3T3S3",
+  "tag": "research-P1M3T3S3-471993",
+  "cwd": "/home/dustin/.config/tmux/plugins/tmux-bind-repeat",
+  "prompt_file": "/home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/agents/research-P1M3T3S3.prompt.md",
+  "started": 1797566381,
+  "artifacts": [
+    "The item's PRP: /home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/P1M3T3S3/PRP.md",
+    "Research notes: /home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/P1M3T3S3/research/",
+    "Task tree: /home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/tasks.json",
+    "Static part of your kickoff prompt: /home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/agents/_template-research.md"
+  ],
+  "args": []
+}

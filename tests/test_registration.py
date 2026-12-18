@@ -29,6 +29,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+import tempfile
 import unittest
 
 import brharness
@@ -63,7 +64,7 @@ GATE_SHIM = ('#!/bin/sh\n'
              '{{ printf \'%s\\0\' "$@"; printf \'\\n\'; }} >> "{log}"\n'
              'cmd=${{4-}}\n'
              'out="{answers}/$cmd.out"\n'
-             '[ "${{5-}}" != "-sv" ] || [ ! -f "{answers}/$cmd${{6-}}.out" ] || out="{answers}/$cmd${{6-}}.out"\n'
+             '[ "${{5-}}" != "-sv" ] && [ "${{5-}}" != "-gv" ] || [ ! -f "{answers}/$cmd${{6-}}.out" ] || out="{answers}/$cmd${{6-}}.out"\n'
              '[ ! -f "$out" ] || [ "${{5-}}" = "-l" ] || printf \'%s\\n\' "$(cat "$out")"\n'
              '[ ! -f "{answers}/$cmd.rc" ] || exit "$(cat "{answers}/$cmd.rc")"\n'
              'exit 0\n')
@@ -106,6 +107,10 @@ FOREIGN = "tmux-bind-repeat: command alias bind-repeat at command-alias[%d] was 
 AMBIGUOUS = "tmux-bind-repeat: command alias bind-repeat is declared more than once (at %s); tmux would run only the lowest; remove every entry but one, then reload"
 CHANGED = "tmux-bind-repeat: the command alias at command-alias[%d] changed after this checkout registered it and no longer matches '@_bind_repeat_alias'; restore that value or remove the entry and both '@_bind_repeat_*' options, then reload"
 REFUSALS = ("foreign", "ambiguous", "changed")   # scan states that exit 1 after clear_ready, writing nothing else
+FILE_OPTION = "@bind-repeat-file"   # a GLOBAL SESSION option (SPEC Public interface); READY is a server option
+FILE_READ = ["show-options", "-gv", FILE_OPTION]   # load_file reads it exactly once per invocation, after the alias
+NOT_ABSOLUTE = "tmux-bind-repeat: @bind-repeat-file must be an absolute path without glob characters: %s"
+NOT_READABLE = "tmux-bind-repeat: @bind-repeat-file is not a readable file: %s; point it at one readable file by absolute path, or unset it (tmux set -gu @bind-repeat-file) to register the alias only"
 HELPER = "scripts/bind-repeat.sh"
 
 
@@ -183,6 +188,7 @@ class GateCase(AdapterCase):
         self.answer("-V", out="3.8a")                # a passing server by default
         self.answer("display-message", out="4242")   # #{q:pid}: any nonempty answer passes the q: check
         self.answer("run-shell", out="a\\ b")         # the -E escape check compares stdout exactly
+        self.answer_option(FILE_OPTION)              # load_file's read: an unset @bind-repeat-file — the alias alone
 
     def answer(self, cmd, out=None, rc=None):
         for ext, value in (("out", out), ("rc", rc)):
@@ -196,6 +202,11 @@ class GateCase(AdapterCase):
         for name in (SCAN_RECORD[1], READY):
             with open(os.path.join(self.answers, "show-options" + name + ".out"), "w", encoding="utf-8") as handle:
                 handle.write("1\n")
+
+    def answer_option(self, name, out=""):
+        """A per-option answer for -sv/-gv reads (the shim consults answers/<cmd><name>.out only for those)."""
+        with open(os.path.join(self.answers, "show-options" + name + ".out"), "w", encoding="utf-8") as handle:
+            handle.write(out + "\n")
 
     def reset_log(self):
         if os.path.exists(self.log):
@@ -244,7 +255,8 @@ class ContextTests(GateCase):
                 proc = self.run_entry(tmux=socket + ",603788,0")
                 self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
                 self.assert_calls(gate_calls(socket) + scan_calls(socket, [])
-                                  + write_calls(socket, 1, alias_value(os.path.realpath(os.path.join(ROOT, HELPER)))))
+                                  + write_calls(socket, 1, alias_value(os.path.realpath(os.path.join(ROOT, HELPER))))
+                                  + [["-N", "-S", socket] + FILE_READ])
 
     def test_unresolvable_plugin_directory_fails_closed(self):
         proc = self.run_entry(tmux="abc,1,0", argv0="/etc/passwd/bind_repeat.tmux")
@@ -286,7 +298,8 @@ class ContextTests(GateCase):
                 plugin_dir, resolved = self.dump(entry, socket + ",603788,0")   # cwd=/ : $PWD is irrelevant
                 self.assertEqual((plugin_dir, resolved), (os.path.realpath(directory), socket))
                 expected = (gate_calls(socket) + scan_calls(socket, [])
-                            + write_calls(socket, 1, alias_value(os.path.realpath(os.path.join(os.path.dirname(entry), HELPER)))))
+                            + write_calls(socket, 1, alias_value(os.path.realpath(os.path.join(os.path.dirname(entry), HELPER))))
+                            + [["-N", "-S", socket] + FILE_READ])
                 self.assertEqual(self.tmux_argv(), expected + [["-N", "-S", socket] + PROBE])   # gate, scan, the claim, then the trap's probe
 
 
@@ -399,7 +412,8 @@ class GateTests(GateCase):
                 proc = self.run_entry(tmux="abc,1,0")
                 self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
                 self.assert_calls(gate_calls("abc") + scan_calls("abc", [])
-                                  + write_calls("abc", 1, alias_value(os.path.realpath(os.path.join(ROOT, HELPER)))))
+                                  + write_calls("abc", 1, alias_value(os.path.realpath(os.path.join(ROOT, HELPER))))
+                                  + [["-N", "-S", "abc"] + FILE_READ])
 
     def test_unparseable_version_output_fails_closed(self):
         for out, rc, printed in (("tmux garbage", None, "tmux garbage"), ("", None, "nothing"), (None, 127, "nothing")):
@@ -461,7 +475,8 @@ class GateLoadTests(RegistrationCase):
                     reads = [head + ["show-options", "-sv", "command-alias[%d]" % claimed] for head in [["-N", "-S", socket]]]
                     reads.append(["-N", "-S", socket] + ["show-options", "-sv", READY])
                     writes = reads
-                self.assertEqual(self.calls()[n:], gate_calls(socket) + scan_calls(socket, indices) + writes)
+                self.assertEqual(self.calls()[n:], gate_calls(socket) + scan_calls(socket, indices) + writes
+                                 + [["-N", "-S", socket] + FILE_READ])
         self.assertEqual(self.srv.run("show-options", "-sv", "command-alias[%d]" % claimed).stdout.rstrip("\n"), value)
         self.assertEqual(self.srv.run("show-options", "-sv", READY).stdout.rstrip("\n"), "1")
 
@@ -503,6 +518,7 @@ class ScanCase(RegistrationCase):
         for name in SCAN_RECORD:   # unset of an unset option: rc 1 "invalid option", harmless
             self.srv.run("set", "-s", "-u", name, check=False)
         self.srv.run("set", "-s", "-u", READY, check=False)   # readiness is this item's to reset too
+        self.srv.run("set", "-g", "-u", FILE_OPTION, check=False)   # the declarations file is P1.M3.T3.S1's to reset too
         if record is not None:
             self.srv.run("set", "-s", SCAN_RECORD[0], record[0])
             self.srv.run("set", "-s", SCAN_RECORD[1], str(record[1]))
@@ -523,15 +539,17 @@ class ScanCase(RegistrationCase):
         """'' or '1': readiness as the entry's reads see it (the real tmux, not the shim)."""
         return self.srv.run("show-options", "-sv", READY, check=False).stdout.rstrip("\n")
 
-    def scan(self):
-        """Loads the checkout's entry against the owned server (delegating shim first on PATH, as for the server's
-        jobs) and returns the dumped scan globals. Asserts the WHOLE load against the state the scan reported:
-        none | owned -> exit 0, silent, the alias at the claimed slot (none: FREE_INDEX; owned: ALIAS_INDEX when the
-        value was stale) is byte for byte this checkout's value, the record is the pair (value, slot) or untouched
-        when nothing was written, every other entry and the keys unchanged, and the exact call sequence;
-        foreign | ambiguous | changed -> exit 1, the state's REFUSALS line on stderr and in the message line, nothing changed; and
-        readiness: '1' after every successful load (written with the claim, or restored when a failed init had
-        cleared it, or already there), unset after a refusal."""
+    def scan(self, file=None, refused=None):
+        """Loads the checkout's entry against the owned server (delegating shim first on PATH) and returns the dumped
+        scan globals. file: @bind-repeat-file's value during the load (None: left unset). refused: the exact line the
+        load must print, exit 1, AFTER registration — the file is refused, nothing is sourced, the alias stays usable.
+        Asserts the WHOLE load against the state the scan reported: none | owned -> … the exact call sequence, ending
+        with ONE read of @bind-repeat-file (P1.M3.T3.S1; S2 sources FILE after it) and — when refused — that line's
+        mirror as the last call; foreign | ambiguous | changed -> exit 1, the state's REFUSALS line on stderr and in the
+        message line, nothing changed, the option not read; and readiness: '1' after every successful load and after
+        every file refusal, unset after an alias refusal."""
+        if file is not None:
+            self.srv.run("set", "-g", FILE_OPTION, file)   # a global session option: set it before the snapshots
         socket = self.ws.socket_path
         value = alias_value(self.helper())
         before_keys, before_raw, before_record, before_ready = self.keys(), self.raw_values(), self.record(), self.ready()
@@ -552,7 +570,8 @@ class ScanCase(RegistrationCase):
             self.assertEqual((proc.returncode, proc.stderr), (1, message.encode("utf-8") + b"\n"), proc.stdout)
             expected += [head + CLEAR_READY, head + mirror_call(message)]
         else:
-            self.assertEqual((proc.returncode, proc.stderr), (0, b""), proc.stdout)
+            self.assertEqual((proc.returncode, proc.stderr),
+                             (1, refused.encode("utf-8") + b"\n") if refused else (0, b""), proc.stdout)
             if result["state"] == "owned":
                 expected.append(head + ["show-options", "-sv", "command-alias[%s]" % result["index"]])
             if result["state"] == "none" or result["record_alias"] != value:   # nothing ours yet, or a stale value
@@ -562,6 +581,9 @@ class ScanCase(RegistrationCase):
                 expected.append(head + ["show-options", "-sv", READY])
                 if before_ready != "1":                                # … and restored when something cleared it
                     expected.append(head + ["set-option", "-s", READY, "1"])
+            expected.append(head + FILE_READ)                    # read once; nothing is sourced yet (S2 adds it here)
+            if refused:                                          # the read's verdict: the mirror is the last call; nothing
+                expected.append(head + mirror_call(refused))    # was written, cleared or sourced (G1)
         self.assertEqual(self.calls()[n:], expected)
         self.assertEqual(self.keys(), before_keys)
         if slot is None:                       # refused, or an unchanged reload: nothing written anywhere
@@ -938,6 +960,104 @@ class ReloadTests(ScanCase):
         finally:
             self.first_server()
         self.assertEqual((self.srv.snapshot(), self.record(), self.ready()), first)   # server 1: exactly as left
+
+
+class FileTests(ScanCase):
+    """P1.M3.T3.S1: @bind-repeat-file — read once per load, validated before anything is tried, refused with its value
+    or path and a remedy; the alias, the record and OUR readiness survive every file problem (G1; SPEC Diagnostics
+    "Missing file: name the path, leave alias usable"). P1.M3.T3.S2 sources FILE after this validation."""
+
+    def fixture(self, name="repeat-keys.conf", text="display-message -p loaded\n"):
+        """A readable declarations file in a directory this test owns; returns its absolute path."""
+        directory = tempfile.mkdtemp(prefix="br-file-")
+        self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
+        path = os.path.join(directory, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    def commands(self):
+        """The command word of every logged call, in order."""
+        return [argv[3] for argv in self.calls()]
+
+    def file_reads(self):
+        return [argv for argv in self.calls() if argv[3:] == FILE_READ]
+
+    def test_unset_or_empty_file_registers_the_alias_only(self):
+        """Unset and '' are one decision: the alias is installed and confirmed, the option is read exactly once and
+        nothing is sourced — on the first load and on reloads, where nothing is written (BR7)."""
+        for value in (None, ""):
+            with self.subTest(file=value):
+                self.reset()
+                self.assertEqual(self.scan(file=value), dict(self.NONE, free="1"))
+                self.assertEqual((self.ready(), self.record()), ("1", (self.value(), "1")))
+                n = len(self.calls())
+                self.assertEqual(self.scan(file=value)["state"], "owned")
+                self.assertEqual(len([argv for argv in self.calls()[n:] if argv[3:] == FILE_READ]), 1)
+                self.assertEqual(self.ready(), "1")
+                self.assertNotIn("source-file", self.commands())
+
+    def test_a_readable_absolute_file_is_accepted_and_nothing_is_sourced_yet(self):
+        """A readable file by absolute path passes validation; a space, ']' and '$' in a name are not glob characters.
+        S1 stops at the read (S2 adds the source-file after it); the alias is installed exactly as with no file."""
+        for name in ("repeat-keys.conf", "my keys.conf", "a]b$.conf"):
+            with self.subTest(name=name):
+                self.reset()
+                path = self.fixture(name)
+                self.assertEqual(self.scan(file=path), dict(self.NONE, free="1"))
+                self.assertEqual((self.ready(), self.raw_values()), ("1", {1: self.value()}))
+                self.assertEqual(self.file_reads()[-1], ["-N", "-S", self.ws.socket_path] + FILE_READ)
+                self.assertEqual(self.srv.run("show-options", "-gv", FILE_OPTION).stdout.rstrip("\n"), path)   # the exact value, once, as the last call
+
+    def test_relative_paths_and_glob_characters_are_refused_before_any_file_is_tried(self):
+        """Anything but an absolute path free of `*?[` is refused with the value verbatim: no glob expansion, no list
+        split, no `~` or `$HOME` translation by the plugin. The alias of the previous load stays registered and usable."""
+        self.reset()
+        self.assertEqual(self.scan()["state"], "none")
+        for value in ("repeat-keys.conf", "./repeat-keys.conf", "~/repeat-keys.conf", "$HOME/repeat-keys.conf",
+                      "/etc/*.conf", "/etc/?.conf", "/etc/[a].conf", "/etc/*[?", "/etc/tmux.conf /etc/hosts[0]"):
+            with self.subTest(file=value):
+                self.assertEqual(self.scan(file=value, refused=NOT_ABSOLUTE % value)["state"], "owned")
+                self.assertEqual(self.ready(), "1")
+                self.assertEqual(self.raw_values(), {1: self.value()})
+                self.assertEqual(self.record(), (self.value(), "1"))
+                self.assertNotIn("source-file", self.commands())
+
+    def test_a_missing_or_unreadable_file_is_refused_with_its_path_and_the_alias_stays_usable(self):
+        """Absolute, no glob characters, but not a readable regular file: named with a remedy, nothing sourced, the
+        alias and readiness untouched. A list of paths is ONE value — never split. Fixing the option recovers silently."""
+        self.reset()
+        self.assertEqual(self.scan()["state"], "none")
+        good = self.fixture()
+        locked = self.fixture("locked.conf")
+        os.chmod(locked, 0)                                  # `-r` is false for a regular user (the suite runs as uid 1000)
+        self.addCleanup(os.chmod, locked, 0o600)             # so the directory can be removed afterwards
+        for value in (os.path.join(os.path.dirname(good), "nope.conf"), os.path.dirname(good), locked,
+                      "%s %s" % (good, good)):
+            with self.subTest(file=value):
+                self.assertEqual(self.scan(file=value, refused=NOT_READABLE % value)["state"], "owned")
+                self.assertEqual((self.ready(), self.record()), ("1", (self.value(), "1")))
+                self.assertEqual(self.raw_values(), {1: self.value()})
+                self.assertNotIn("source-file", self.commands())
+        self.assertEqual(self.scan(file=good)["state"], "owned")   # the remedy applied: accepted again, still silent
+        self.assertEqual(self.ready(), "1")
+
+    def test_the_option_is_read_once_and_only_after_the_alias_is_settled(self):
+        """Exactly one read per successful load — first load and reloads. After an alias refusal the option is not
+        consulted at all: load_file sits after the state case, so the alias verdict wins and no file is ever read."""
+        self.reset()
+        good = self.fixture()
+        for expected_state in ("none", "owned"):
+            n = len(self.calls())
+            self.assertEqual(self.scan(file=good)["state"], expected_state)
+            reads = [argv for argv in self.calls()[n:] if argv[3:] == FILE_READ]
+            self.assertEqual(reads, [["-N", "-S", self.ws.socket_path] + FILE_READ])
+        self.reset({1: "bind-repeat=display-message nope"})          # foreign, no record: refused before the file is read
+        n = len(self.calls())
+        result = self.scan(file="/nope/*.conf")                       # a bad file too — never reached
+        self.assertEqual(result["state"], "foreign")
+        self.assertEqual([argv for argv in self.calls()[n:] if argv[3:] == FILE_READ], [])
+        self.assertEqual(self.ready(), "")
 
 
 if __name__ == "__main__":

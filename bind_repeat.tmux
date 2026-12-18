@@ -270,4 +270,31 @@ case $ALIAS_STATE in
         gate_fail "command alias bind-repeat at command-alias[$ALIAS_INDEX] was not installed by this checkout (it does not match the ownership record); remove it or rename yours" ;;
 esac
 
-# P1.M3.T3.S1: read and validate @bind-repeat-file; load it and report failures go here.
+# P1.M3.T3.S1: read and validate @bind-repeat-file — a GLOBAL SESSION option (SPEC Public interface), read ONCE per
+# invocation, after the alias is registered or refused (the state case above exits on every alias refusal, so the option
+# is never consulted then). Unset or empty: the alias alone is this load's product (FILE=''). Otherwise the value must be
+# an absolute path without glob characters naming a readable regular file: source-file (P1.M3.T3.S2) takes a tmux-expanded
+# path — a relative path resolves from the server's working directory and `*`, `?` or `[` match several files or none
+# (G10; probed: source-file '/x/*.conf' runs every match). Nothing is tried on bad input, and the plugin never expands
+# `~` or `$HOME` itself (tmux does that when it parses tmux.conf). A refused file never touches the alias, the record or
+# OUR readiness (G1): the alias is registered and usable without the file.
+load_file() {
+    FILE=$(t show-options -gv @bind-repeat-file 2>/dev/null) || FILE=''   # unset: "invalid option", exit 1 (probed)
+    [ -n "$FILE" ] || return 0                                           # unset or '': alias only
+    file_bad=''
+    case $FILE in
+        /*) ;;
+        *) file_bad=1 ;;
+    esac
+    case $FILE in
+        *'*'*|*'?'*|*'['*) file_bad=1 ;;    # the quoted metacharacters match themselves (POSIX; `]` stays legal)
+    esac
+    if [ -n "$file_bad" ]; then
+        gate_fail "@bind-repeat-file must be an absolute path without glob characters: $FILE"
+    fi
+    if [ ! -f "$FILE" ] || [ ! -r "$FILE" ]; then
+        gate_fail "@bind-repeat-file is not a readable file: $FILE; point it at one readable file by absolute path, or unset it (tmux set -gu @bind-repeat-file) to register the alias only"
+    fi
+    # P1.M3.T3.S2: source "$FILE" here as ONE tmux argument, in a new parse behind the recursion guard (G11); P1.M3.T3.S3 reports its failures.
+}
+load_file
