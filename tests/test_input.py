@@ -15,6 +15,7 @@ import os
 import pty
 import struct
 import termios
+import time
 import unittest
 
 import brharness
@@ -556,6 +557,109 @@ class ReadOnlyClientTests(LeaderCase):
         reader.send("g")
         self.no_change(reader, b"", "F")
         self.assertEqual((self.table(writer), self.table(reader)), ("gamma", "root"))
+
+
+STATUS_LINE = "set -g status-format[0] '[#{client_key_table}]'"  # the live table, verbatim, no theme (BR6)
+INERT_TUBULAR = (  # text only — Tubular is not installed (BR9); what a user may already have set
+    "set -g @tubular_tables ' alpha:resize'",
+    "set -g @tubular_alpha_color '#ffa066'",
+)
+
+
+class StatusLineKeymap(brharness.Keymap):
+    """alpha_beta plus the synthetic status line and two inert Tubular options in the server conf."""
+
+    @property
+    def conf_lines(self):
+        return super().conf_lines + (STATUS_LINE,) + INERT_TUBULAR   # the base sequence type, extended
+
+
+def status_line_keymap():
+    """Fixture.alpha_beta's keymap on the status-line conf."""
+    return StatusLineKeymap("alpha_beta", b"\x02", {"alpha": "ab", "beta": "d"}, {}, brharness.REPEAT_MS, None)
+
+
+class StatusLineTableTests(ProductCase):
+    """BR6: the live table name reaches a plain status line verbatim — on entry, at the native timeout and on an
+    early exit through a nonmember — and neither the load nor the hot path writes any option (above all
+    @tubular_*, which is also BR9: no configuration writes). Research facts R1–R12."""
+
+    def load(self, km, declarations=None):
+        """ProductCase.load with the options snapshot bracketed around the product load: the server must be
+        running for a snapshot and ProductCase.load starts it, so the steps are spelled out here (the server
+        cannot be started twice, R11)."""
+        self.km = km
+        self.srv.start_recorder(km.conf_lines)
+        self.options_before = self.srv.snapshot("options")
+        path = self.ws.write_declarations(km.declarations if declarations is None else tuple(declarations))
+        result = self.srv.load_entrypoint("explicit", self.ws.checkout(), declarations=path)
+        self.options_after_load = self.srv.snapshot("options")
+        return result
+
+    def rendered(self, client, text, timeout):
+        """Consume the status-line redraw that shows `text` (verbatim); a timeout FAILS with a message instead
+        of erroring (R9: read_until raises HarnessError and consumes through the match)."""
+        try:
+            return client.read_until(text, timeout)
+        except brharness.HarnessError:
+            self.fail("the status line never showed %r within %.1f s" % (text, timeout))
+
+    @staticmethod
+    def tubular_lines(snapshot):
+        """The @tubular_* lines of a show-options -g snapshot, as tmux printed them (R8: quoted, sorted)."""
+        return [line for line in snapshot.decode().splitlines() if line.startswith("@tubular")]
+
+    @staticmethod
+    def without_trace(snapshot):
+        """The snapshot minus the fixture's own @trace line (the member commands append to the GLOBAL option,
+        F11; the product must not add anything beyond it, R7)."""
+        return b"\n".join(line for line in snapshot.splitlines() if not line.startswith(b"@trace"))
+
+    def test_table_name_reaches_the_status_line_on_entry_timeout_and_early_exit(self):
+        """BR6: a plain status-format[0] '[#{client_key_table}]' shows alpha on entry, root after the native
+        timeout with no key, and root right after a nonmember exits — the name verbatim, no theme (R1–R6)."""
+        self.load(status_line_keymap())
+        client = self.attach()
+        self.rendered(client, b"[root]", 1.0)                    # R1: written whole, at once, on attach
+        # Live entry: prefix a — 'alpha' verbatim (R2: +1 ms). `pressed` is taken BEFORE the member key: the
+        # bounded wait below must hold even when its poll lands a few ms late.
+        self.press(client, self.km.prefix, "prefix")
+        pressed = time.monotonic()
+        self.press(client, b"a", "alpha")
+        self.rendered(client, b"[alpha]", 1.0)
+        self.assertEqual(self.table(client), "alpha")
+        # Native timeout: no key; 'root' again once the window ended (R3: +602 ms at repeat-time 600; the
+        # redraw is event-driven, R4 — status-interval is never touched).
+        self.rendered(client, b"[root]", brharness.REPEAT_MS / 1000 + 1.0)   # bounded wait PAST repeat-time
+        self.assertGreaterEqual(time.monotonic() - pressed, brharness.REPEAT_MS / 1000)
+        self.assertEqual(self.table(client), "root")
+        # Early exit through a nonmember: 'd' is beta's member, not alpha's — root at once (R6: +0 ms) and the
+        # key reaches the pane once.
+        self.enter(client, b"a", "alpha")
+        self.rendered(client, b"[alpha]", 1.0)
+        client.send(b"d")
+        self.rendered(client, b"[root]", 1.0)
+        self.assertEqual(self.table(client), "root")
+        self.wait_pane(b"d")
+
+    def test_neither_the_load_nor_the_hot_path_writes_an_option(self):
+        """BR9: the options snapshot is byte-identical before/after the product load and after the key sequence
+        (minus the fixture's own @trace line, R7); the seeded @tubular_* options survive verbatim (R8) and
+        status-format[0] is untouched — no restyle, no theme, no auto-registered anything."""
+        self.load(status_line_keymap())
+        self.assertEqual(self.options_after_load, self.options_before)       # R7: byte-identical
+        self.assertEqual(self.tubular_lines(self.options_before),
+                         ['@tubular_alpha_color "#ffa066"', '@tubular_tables " alpha:resize"'])  # R8: sorted
+        client = self.attach()
+        self.enter(client, b"a", "alpha")
+        self.rendered(client, b"[alpha]", 1.0)
+        client.send(b"d")
+        self.rendered(client, b"[root]", 1.0)
+        after = self.srv.snapshot("options")
+        self.assertEqual(self.without_trace(after), self.without_trace(self.options_before))
+        self.assertEqual(self.tubular_lines(after), self.tubular_lines(self.options_before))
+        self.assertEqual(self.srv.run("show-options", "-gv", "status-format[0]").stdout.strip(),
+                         "[#{client_key_table}]")                            # no restyle, no theme
 
 
 if __name__ == "__main__":

@@ -37,7 +37,14 @@ bind-key -T root M-m switch-client -T prefix
 - [Technical specification](SPEC.md) — expansion, quoting, reloads, compatibility and isolated tests.
 - [Implementation checklist](SPEC.md#standalone-implementation-checklist) — start in a clean checkout. All example keys, table names and commands are caller input, never plugin defaults or required fixtures.
 
-Optional: [Tubular](https://github.com/dabstractor/tubular-tmux) can style these tables. [tmux-soft-close](https://github.com/dabstractor/tmux-soft-close) is a separate project; **never** put a destructive operation in a repeat group by accident.
+For [Tubular](https://github.com/dabstractor/tubular-tmux), register the exact table **before loading Tubular**. Append rather than replacing existing styles. This snippet does not install the binding.
+
+```tmux
+set -ag @tubular_tables ' resize-repeat:resize'
+set -g @tubular_resize_color '#ffa066'
+```
+
+[tmux-soft-close](https://github.com/dabstractor/tmux-soft-close) is a separate project; **never** put a destructive operation in a repeat group by accident.
 
 ## Installation
 
