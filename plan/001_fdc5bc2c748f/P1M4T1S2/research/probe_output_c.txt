@@ -1,0 +1,17 @@
+B6
+B6 gamma + M-m                               tables={'45': 'prefix'} trace='F' pane=b''
+B6   then f                                  tables={'45': 'gamma'} trace='FF' pane=b''
+B6 gamma + M-m after 0.15s                   tables={'45': 'prefix'} trace='FFF' pane=b''
+B6   then g                                  tables={'45': 'gamma'} trace='FFFG' pane=b''
+B6 gamma + M-m M-m                           tables={'45': 'prefix'} trace='FFFGF' pane=b''
+B6   then f                                  tables={'45': 'gamma'} trace='FFFGFF' pane=b''
+B7
+  copy-mode q: bind-key  -T copy-mode q send-keys -X cancel | mode-keys: emacs
+  B7 after C-a v: pane_in_mode=1
+B7 C-a v                                     tables={'45': 'view'} trace='' pane=b''
+B7 bare f (gamma member)                     tables={'45': 'root'} trace='' pane=b''
+B7 bare g                                    tables={'45': 'root'} trace='' pane=b''
+  B7 after q: pane_in_mode=1
+B7 after q                                   tables={'45': 'root'} trace='' pane=b''
+B7 bare f after q                            tables={'45': 'root'} trace='' pane=b''
+  ERROR HarnessError("brharness: client /dev/pts/145 is in table 'root', never 'prefix' within 5.0s")

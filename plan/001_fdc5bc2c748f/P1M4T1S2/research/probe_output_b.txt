@@ -1,0 +1,75 @@
+P1 C-a f                                     tables={'45': 'gamma'} trace='F' pane=b''
+P1 bare g                                    tables={'45': 'gamma'} trace='FG' pane=b''
+P1 bare h (delta member)                     tables={'45': 'root'} trace='FG' pane=b'h'
+P1 bare f in root                            tables={'45': 'root'} trace='FG' pane=b'hf'
+P2 prefix option: None | root M-m: bind-key  -T root M-m switch-client -T prefix
+P2 M-m f                                     tables={'45': 'gamma'} trace='F' pane=b''
+P2 bare g                                    tables={'45': 'gamma'} trace='FG' pane=b''
+P2 bare h                                    tables={'45': 'root'} trace='FG' pane=b'h'
+P2 bare f in root                            tables={'45': 'root'} trace='FG' pane=b'hf'
+P2 bare C-a (no prefix now)                  tables={'45': 'root'} trace='FG' pane=b'hf\x01'
+P2 M-m then r (root shortcut)                tables={'45': 'root'} trace='FG' pane=b'hf\x01'
+P2   settled                                 tables={'45': 'root'} trace='FG' pane=b'hf\x01'
+P2 M-m h                                     tables={'45': 'delta'} trace='FGH' pane=b'hf\x01'
+P2 M-m then unbound x                        tables={'45': 'root'} trace='FGH' pane=b'hf\x01'
+P2 bare r in root                            tables={'45': 'root'} trace='FGH' pane=b'hf\x01'
+P3 gamma + C-a                               tables={'37': 'prefix'} trace='F' pane=b''
+P3   then g at once                          tables={'37': 'root'} trace='F' pane=b'g'
+P3   then bare f                             tables={'37': 'root'} trace='F' pane=b'gf'
+P3   after expiry                            tables={'37': 'root'} trace='F' pane=b'gf'
+P3 gamma + C-a then h                        tables={'37': 'root'} trace='FF' pane=b'gfh'
+P3   then g (nonmember of delta)             tables={'37': 'root'} trace='FF' pane=b'gfhg'
+P3 gamma + C-a then f (re-entry)             tables={'37': 'root'} trace='FFF' pane=b'gfhgf'
+P4 gamma + bracketed paste g                 tables={'45': 'root'} trace='F' pane=b'g'
+P4 gamma + 'gg' one write                    tables={'45': 'root'} trace='F' pane=b'ggg'
+P4 gamma + Unicode é                         tables={'45': 'root'} trace='F' pane=b'ggg\xc3\xa9'
+P4 bare h                                    tables={'45': 'root'} trace='F' pane=b'ggg\xc3\xa9h'
+P4 root + paste containing C-a f             tables={'45': 'root'} trace='F' pane=b'ggg\xc3\xa9h\x01f'
+P5 ERROR: HarnessError("brharness: client /dev/pts/145 is in table 'root', never 'copy-mode' within 5.0s")
+P6 clients: /dev/pts/147 ro=0 root | /dev/pts/148 ro=1 root
+P6 ro output: b' 00:00 18-Dec-26\x1b(B\x1b[m\x1b[?12l\x1b[?25h\x1b[1;1H\x1b[?25l\x1b[30m\x1b[43m\x1b[24dClient is read-only'
+P6 ro: C-a f                                 tables={'47': 'root', '48': 'root'} trace='' pane=b''
+P6 ro: next key g                            tables={'47': 'root', '48': 'root'} trace='' pane=b''
+P6 ro: x in root                             tables={'47': 'root', '48': 'root'} trace='' pane=b''
+P6 ro: C-a h                                 tables={'47': 'root', '48': 'root'} trace='' pane=b''
+P6 rw: C-a f                                 tables={'47': 'gamma', '48': 'root'} trace='F' pane=b''
+B1
+B1 gamma + bare r (root shortcut)            tables={'47': 'root'} trace='FR' pane=b''
+B1 gamma + C-a then r                        tables={'47': 'root'} trace='FRFR' pane=b''
+B1 bare x in root                            tables={'47': 'root'} trace='FRFR' pane=b'x'
+B1 gamma + C-a, then wait                    tables={'47': 'prefix'} trace='FRFRF' pane=b'x'
+B2
+  root keys: bind-key  -T root r                         set-option -ag @trace R | bind-key  -T root MouseDown1Pane            select-pane -t = \; send-keys -M | bind-key  -T root MouseDown1Status    
+B2 M-m f                                     tables={'46': 'gamma'} trace='F' pane=b''
+B2 gamma + bare r                            tables={'46': 'root'} trace='FR' pane=b''
+B2 bare r in root                            tables={'46': 'root'} trace='FRR' pane=b''
+B2 M-m then r                                tables={'46': 'root'} trace='FRR' pane=b''
+B2 bare x in root                            tables={'46': 'root'} trace='FRR' pane=b'x'
+B2 M-m then g (nonmember)                    tables={'46': 'gamma'} trace='FRRG' pane=b'x'
+  ERROR HarnessError("brharness: client /dev/pts/146 is in table 'root', never 'prefix' within 5.0s")
+B3
+  view v: bind-key -r -T view v copy-mode | prefix v: bind-key  -T prefix v switch-client -T view \; send-keys -K \; refresh-client
+  B3 after C-a v: table=view pane_in_mode=1
+B3 C-a v                                     tables={'48': 'view'} trace='' pane=b''
+B3 bare f g in copy-mode                     tables={'48': 'root'} trace='' pane=b''
+B3 C-a in copy-mode                          tables={'48': 'root'} trace='' pane=b''
+  B3 after q pane_in_mode=1
+B3 after q                                   tables={'48': 'root'} trace='' pane=b''
+B3 bare f after q                            tables={'48': 'root'} trace='' pane=b''
+  ERROR HarnessError("brharness: client /dev/pts/148 is in table 'root', never 'prefix' within 5.0s")
+B4
+B4 gamma + bracketed paste g                 tables={'37': 'root'} trace='F' pane=b'g'
+B4 gamma + 'gg' one write                    tables={'37': 'gamma'} trace='FFGG' pane=b'g'
+B4 gamma + b'gg' bytes                       tables={'37': 'gamma'} trace='FFGGFGG' pane=b'g'
+B4 gamma + é                                 tables={'37': 'root'} trace='FFGGFGGF' pane=b'g\xc3\xa9'
+B4 gamma + €                                 tables={'37': 'root'} trace='FFGGFGGFF' pane=b'g\xc3\xa9\xe2\x82\xac'
+B4 root + é                                  tables={'37': 'root'} trace='FFGGFGGFF' pane=b'g\xc3\xa9\xe2\x82\xac\xc3\xa9'
+B5
+  B5 msg: Client is read-only
+B5 ro C-a f                                  tables={'49': 'root'} trace='' pane=b''
+B5 ro next key g                             tables={'49': 'root'} trace='' pane=b''
+  B5 no second error for g
+  B5 second C-a f -> error again, table root
+B5 ro Escape                                 tables={'49': 'root'} trace='' pane=b''
+B5 rw C-a f                                  tables={'49': 'root'} trace='F' pane=b''
+B5 ro g while rw in gamma                    tables={'49': 'root'} trace='F' pane=b''

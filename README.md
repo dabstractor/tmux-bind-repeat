@@ -24,6 +24,15 @@ The file is separate on purpose: tmux must know the alias **before it parses the
 
 **Declaration rules.** Every `bind-repeat` line takes exactly three arguments. **KEY** is one tmux key such as `Left`, `M-Up`, `C-x`, `,` or a quoted `;`; whitespace, control characters and the `Any`, `None` and mouse/wheel pseudo-keys are refused, and tmux validates anything else. **TABLE** is a name of your own matching `[A-Za-z0-9_][A-Za-z0-9_-]*` (ASCII letters, digits, `_` and `-`, not starting with `-`). `root`, `prefix`, `copy-mode`, `copy-mode-vi`, `view-mode` and the server's current `key-table` are refused because a group must own its table; also avoid tables other plugins use. **COMMAND** is one nonblank tmux command string. It is installed, never executed when the file loads, and never echoed in diagnostics. A rejected declaration prints one `tmux-bind-repeat: …` line naming the key or table and skips only that declaration.
 
+**A different leader.** The plugin never sets or assumes a prefix: it binds in whatever table tmux uses as `prefix`. To enter your groups from a root key of your own instead, keep the leader user-owned and make it enter that table and nothing else — no `send-keys -K`, because the leader is not a member:
+
+```tmux
+set -g prefix None
+bind-key -T root M-m switch-client -T prefix
+```
+
+`M-m` then `f` now enters `f`'s group exactly as `prefix f` would (tested on tmux 3.8a). Two things measured on that version while a group is still active: the native prefix shows `prefix` but the next key is judged at root — a root shortcut fires, a member or another prefix binding does not, the key reaches the pane and the group ends — so wait for the group to end before starting a new sequence; a root leader such as `M-m` does re-enter, so `M-m` then a member is a fresh entry. After either leader an unbound key is discarded, as in tmux itself. A read-only client (`attach -r`) sees `Client is read-only` on the entry press and runs nothing; it works again on the next key. With [Tubular](https://github.com/dabstractor/tubular-tmux), register the exact table before Tubular loads and keep table names distinct from Tubular's style and leader names.
+
 - [Product requirements](PRD.md) — experience, proposed installation, examples, scope and acceptance criteria.
 - [Technical specification](SPEC.md) — expansion, quoting, reloads, compatibility and isolated tests.
 - [Implementation checklist](SPEC.md#standalone-implementation-checklist) — start in a clean checkout. All example keys, table names and commands are caller input, never plugin defaults or required fixtures.

@@ -1,0 +1,21 @@
+D1 v then q at once: start table=view mode=1
+  'q'          -> table=root mode=1 trace='' pane=b''
+  b'\x01'      -> table=prefix mode=1 trace='' pane=b''
+  'f'          -> table=gamma mode=1 trace='F' pane=b''
+D2 v, bare f, then q: start table=view mode=1
+  'f'          -> table=root mode=1 trace='' pane=b''
+  'q'          -> table=root mode=0 trace='' pane=b''
+  b'\x01'      -> table=prefix mode=0 trace='' pane=b''
+  'f'          -> table=gamma mode=0 trace='F' pane=b''
+D3 v, bare f, Escape: start table=view mode=1
+  'f'          -> table=root mode=1 trace='' pane=b''
+  b'\x1b'      -> table=root mode=1 trace='' pane=b''
+  'q'          -> table=root mode=1 trace='' pane=b''
+  b'\x01'      -> table=prefix mode=1 trace='' pane=b''
+  'f'          -> table=gamma mode=1 trace='F' pane=b''
+D4 v, bare h, q, q: start table=view mode=1
+  'h'          -> table=root mode=1 trace='' pane=b''
+  'q'          -> table=root mode=0 trace='' pane=b''
+  'q'          -> table=root mode=0 trace='' pane=b'q'
+  b'\x01'      -> table=prefix mode=0 trace='' pane=b'q'
+  'f'          -> table=gamma mode=0 trace='F' pane=b'q'

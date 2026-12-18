@@ -10,7 +10,11 @@ never through binding text. S1 (this item) writes ProductCase; P1.M4.T1.S2 and S
 Measured facts: plan/001_fdc5bc2c748f/P1M4T1S1/research/notes.md (F1–F12, tmux 3.8a).
 """
 
+import fcntl
 import os
+import pty
+import struct
+import termios
 import unittest
 
 import brharness
@@ -25,6 +29,10 @@ TRY_IT_RESIZE = (  # PRD.md §2 "Try it" / README 'Try it', verbatim
 )
 VERTICAL_RESIZE = ("bind-repeat Up resizev 'resize-pane -U 2'", "bind-repeat Down resizev 'resize-pane -D 3'")
 SETTLE_S = 0.3  # must-not window after one adjustment (a second run of the command would land here)
+LEADER = b"\x1bm"                          # M-m on xterm-256color: the USER-owned root leader of the BR5 fixture
+BRACKETED_PASTE = b"\x1b[200~%s\x1b[201~"  # what a terminal sends for a paste
+WIDE_MS = 2000                             # repeat-time of the "during the group" sequences (research/notes.md R4–R14)
+PANE_MODE = "#{pane_in_mode}"              # display-message -p -t %0: 1 while copy mode is active
 
 
 class ProductCase(unittest.TestCase):
@@ -256,6 +264,298 @@ class ResizeTryItTests(ProductCase):
         client.wait_table("root")                    # the native expiry ends the group; no stale adjustment
         self.assertEqual(self.geometry(pane), g2)
         self.assertEqual(self.srv.pane_bytes(), b"")
+
+
+class RootLeaderKeymap(brharness.Keymap):
+    """BR5 (b): no native prefix (prefix None) and a USER-owned root leader M-m that enters the prefix table with
+    switch-client -T prefix and nothing else (no send-keys -K: the leader is not a member). Same groups and root
+    shortcut as Fixture.second_keymap(), so the keystroke script of (a) and (b) is literally the same. The frozen
+    Keymap.conf_lines cannot express 'prefix None', hence the override."""
+
+    def __init__(self, repeat_ms=brharness.REPEAT_MS):
+        super().__init__("root_leader", LEADER, {"gamma": "fg", "delta": "h"}, {"r": "R"}, repeat_ms, None)
+
+    @property
+    def conf_lines(self):
+        return ("set -g prefix None",
+                "set -g repeat-time %d" % self.repeat_ms,
+                "bind-key -T root r set-option -ag @trace R",
+                "bind-key -T root M-m switch-client -T prefix")
+
+
+class ReadOnlyPtyClient(brharness.PtyClient):
+    """attach-session -r (spec_gaps G19). The frozen harness has no flag for it, so attach() is repeated here with
+    '-r'; send, read_until, wait_table and close are inherited."""
+
+    def attach(self, timeout=brharness.OBSERVE_TIMEOUT):
+        srv = self._server
+        if self.pid is not None or getattr(srv, "conf_path", None) is None:
+            raise brharness.HarnessError("brharness: read-only client needs a started server")
+        env = dict(srv._env)
+        env["TERM"] = self._term
+        for key in brharness.FORBIDDEN_ENV:
+            env.pop(key, None)
+        argv = [srv.tmux, "-N", "-S", srv.socket, "-f", srv.conf_path, "-u", "attach-session", "-r"]
+        if getattr(srv, "session_id", None):
+            argv += ["-t", srv.session_id]
+        pid, master = pty.fork()
+        if pid == 0:
+            try:
+                winsz = struct.pack("HHHH", self._rows, self._cols, 0, 0)
+                fcntl.ioctl(0, termios.TIOCSWINSZ, winsz)
+                os.execve(srv.tmux, argv, env)
+            except BaseException:
+                os._exit(127)
+        self.pid, self._master = pid, master
+        self._buf, self._eof = bytearray(), False
+        self.tty = os.ptsname(master)
+        if not brharness.wait_until(lambda: self.tty in srv.tables(), timeout):
+            self._hangup()
+            self._reap(timeout)
+            raise brharness.HarnessError("brharness: read-only client not listed within %.1fs" % timeout)
+        self.name, self.attached = self.tty, True
+        return self
+
+
+class LeaderCase(ProductCase):
+    """P1.M4.T1.S2 base: the BR5 observables on top of ProductCase (research/notes.md R1–R14)."""
+
+    def mode(self):
+        """'1' while the recorder pane is in copy mode, '0' otherwise."""
+        return self.srv.run("display-message", "-p", "-t", "%0", PANE_MODE).stdout.strip()
+
+    def no_change(self, client, pane_bytes, trace, window=0.3):
+        """Must-not window: neither @trace nor the pane may change (a discarded key leaves no trace at all)."""
+        seen = [self.srv.trace(), self.srv.pane_bytes()]
+
+        def changed():
+            seen[0] = (self.srv.trace(), self.srv.pane_bytes())
+            return seen[0] != (trace, pane_bytes)
+
+        self.assertFalse(brharness.wait_until(changed, window),
+                         "a discarded key changed @trace/pane: now %r, expected %r" % (seen[0], (trace, pane_bytes)))
+
+    def assert_no_message(self, client, text, window=0.3):
+        """Must-not window on the client's terminal: `text` must not appear (read_until raises on timeout)."""
+        try:
+            client.read_until(text, window)
+        except brharness.HarnessError:
+            return
+        self.fail("%r appeared on client %s" % (text, client.name))
+
+    def replay_roles(self):
+        """THE keystroke script of (a) and (b): entry once, member repeat, nonmember to root and to the pane
+        once, plain member in root, the root shortcut, the second group's entry point, leader + unbound key
+        discarded. The entry key is self.km.prefix: C-a for (a), M-m for (b)."""
+        client = self.attach()
+        self.enter(client, "f", "gamma")            # entry: executed exactly once, nothing to the pane
+        self.wait_trace("F")
+        self.assertEqual(self.srv.pane_bytes(), b"")
+        client.send("g")                            # bare g: member repeats natively
+        self.wait_trace("FG")
+        self.assertEqual(self.table(client), "gamma")
+        client.send("h")                            # bare h: member of delta, NONMEMBER of gamma -> root, pane once
+        client.wait_table("root")
+        self.wait_trace("FG")
+        self.wait_pane(b"h")
+        client.send("f")                            # bare f in root: plain text, no re-entry
+        self.wait_pane(b"hf")
+        client.send("r")                            # the root shortcut in root: once
+        self.wait_trace("FGR")
+        self.assertEqual(self.table(client), "root")
+        self.enter(client, "h", "delta")            # the second group's entry point through the same leader
+        self.wait_trace("FGRH")
+        client.wait_table("root")                   # the group must end first (R4: a prefix press during an active
+                                                    # group is judged at root on the next key)
+        self.press(client, self.km.prefix, "prefix")
+        client.send("b")                            # leader + unbound key: discarded (tmux's own rule, R2; b
+                                                    # is bound neither in the prefix table nor in root and is
+                                                    # no member -- x would hit tmux's default kill-pane confirm)
+        client.wait_table("root")
+        self.no_change(client, b"hf", "FGRH")
+        self.assertEqual(self.srv.pane_bytes(), b"hf")
+
+
+class NativePrefixAndRootLeaderTests(LeaderCase):
+    """BR5: the same script works with the native prefix and with a user-owned root leader; the product has no
+    prefix of its own (R1, R2, R3)."""
+
+    def test_same_script_with_the_native_prefix_c_a(self):
+        self.load(brharness.Fixture.second_keymap(repeat_ms=WIDE_MS))   # prefix C-a; gamma {f, g}; delta {h}; r -> R
+        self.assertEqual(self.srv.run("show-options", "-gv", "prefix").stdout.strip(), "C-a")
+        self.replay_roles()
+
+    def test_same_script_with_a_user_owned_root_leader_and_prefix_none(self):
+        self.load(RootLeaderKeymap(repeat_ms=WIDE_MS))                  # prefix None; root M-m -> switch-client -T prefix
+        self.assertEqual(self.srv.run("show-options", "-gv", "prefix").stdout.strip(), "None")
+        self.replay_roles()
+        client = self.clients[0]
+        client.wait_table("root")
+        client.send(b"\x01")                           # the old prefix key is not one any more: plain input, once
+        self.wait_pane(b"hf\x01")
+        self.wait_trace("FGRH")
+        self.assertEqual(self.table(client), "root")
+
+
+class PrefixDuringRepeatTests(LeaderCase):
+    """What a leader pressed DURING an active group does on tmux 3.8a (the per-version re-entry notes), plus
+    paste and Unicode (R4–R8)."""
+
+    def test_native_prefix_during_a_group_does_not_re_enter(self):
+        self.load(brharness.Fixture.second_keymap(repeat_ms=WIDE_MS))
+        client = self.attach()
+        self.enter(client, "f", "gamma")
+        self.wait_trace("F")
+        self.press(client, b"\x01", "prefix")         # the native prefix inside the window: table 'prefix'...
+        client.send("g")                              # ...but the next key is judged at root: member g -> the pane
+        client.wait_table("root")
+        self.wait_pane(b"g")
+        self.wait_trace("F")
+        client.send("f")                              # and a bare member afterwards does not fire
+        self.wait_pane(b"gf")
+        self.wait_trace("F")
+        client.wait_table("root")
+        self.enter(client, "f", "gamma")
+        self.wait_trace("FF")
+        self.press(client, b"\x01", "prefix")
+        client.send("h")                              # h IS bound in prefix (delta's entry): not fired either
+        client.wait_table("root")
+        self.wait_pane(b"gfh")
+        self.wait_trace("FF")
+        self.assertEqual(self.table(client), "root")
+        client.wait_table("root")
+        self.enter(client, "f", "gamma")
+        self.wait_trace("FFF")
+        self.press(client, b"\x01", "prefix")
+        client.send("f")                              # not a re-entry
+        client.wait_table("root")
+        self.wait_pane(b"gfhf")
+        self.wait_trace("FFF")
+        client.wait_table("root")
+        self.enter(client, "f", "gamma")
+        self.wait_trace("FFFF")
+        self.press(client, b"\x01", "prefix")
+        client.send("r")                              # judged at root: the root shortcut fires once
+        self.wait_trace("FFFFR")
+        client.wait_table("root")
+        self.assertEqual(self.srv.pane_bytes(), b"gfhf")
+
+    def test_root_leader_during_a_group_re_enters(self):
+        self.load(RootLeaderKeymap(repeat_ms=WIDE_MS))
+        client = self.attach()
+        self.enter(client, "f", "gamma")
+        self.wait_trace("F")
+        self.press(client, LEADER, "prefix")          # the leader is a ROOT binding: it fires from inside the group
+        client.send("f")                              # and the next key IS looked up in prefix: a fresh entry
+        client.wait_table("gamma")
+        self.wait_trace("FF")                         #   'FFF' fails here: entry once
+        client.send("g")
+        self.wait_trace("FFG")
+        client.wait_table("root")
+        self.enter(client, "f", "gamma")
+        self.wait_trace("FFGF")
+        self.press(client, LEADER, "prefix")
+        client.send("g")                              # another member through its prefix binding (R5: fires once)
+        client.wait_table("gamma")
+        self.wait_trace("FFGFG")                      #   'FFGFGG' fails here: the dispatcher executed it once
+        client.wait_table("root")
+        self.enter(client, "f", "gamma")
+        self.wait_trace("FFGFGF")
+        self.press(client, LEADER, "prefix")
+        client.send("h")                              # and another GROUP through the leader
+        client.wait_table("delta")
+        self.wait_trace("FFGFGFH")
+        self.assertEqual(self.srv.pane_bytes(), b"")
+
+    def test_paste_and_unicode_reach_the_pane_once_and_end_the_group(self):
+        self.load(brharness.Fixture.second_keymap(repeat_ms=WIDE_MS))
+        client = self.attach()
+        self.enter(client, "f", "gamma")
+        self.wait_trace("F")
+        client.send(BRACKETED_PASTE % b"g")          # a paste is not a member press (R6)
+        client.wait_table("root")
+        self.wait_pane(b"g")
+        self.wait_trace("F")
+        client.wait_table("root")
+        self.enter(client, "f", "gamma")
+        self.wait_trace("FF")
+        client.send("gg")                            # two bytes in one write: two presses (R7), not a paste
+        self.wait_trace("FFGG")
+        self.assertEqual(self.table(client), "gamma")
+        self.assertEqual(self.srv.pane_bytes(), b"g")
+        client.wait_table("root")
+        self.enter(client, "f", "gamma")
+        self.wait_trace("FFGGF")
+        client.send("é")                              # LANG=C: the UTF-8 bytes, a nonmember (R8)
+        client.wait_table("root")
+        self.wait_pane(b"g\xc3\xa9")
+        self.wait_trace("FFGGF")
+        client.send(BRACKETED_PASTE % b"\x01f")      # a prefix inside a paste is not a prefix
+        self.wait_pane(b"g\xc3\xa9\x01f")
+        self.wait_trace("FFGGF")
+        self.assertEqual(self.table(client), "root")
+
+
+class CopyModeMemberTests(LeaderCase):
+    """A member command may change tables; the plugin neither helps nor interferes (PRD §4: no copy-mode
+    integration). Measured on 3.8a: R9–R12."""
+
+    def test_copy_mode_member_stays_in_the_group_until_a_nonmember_then_q_exits(self):
+        km = brharness.Fixture.second_keymap(repeat_ms=WIDE_MS)
+        self.load(km, km.declarations + ("bind-repeat v view 'copy-mode'",))
+        client = self.attach()
+        self.enter(client, "v", "view")
+        self.assertEqual(self.mode(), "1")            # copy mode is active on the recorder pane...
+        self.assertEqual(self.table(client), "view")  # ...while the CLIENT stays in the group's table
+        self.assertEqual(self.srv.trace(), "")
+        client.send("f")                              # member of gamma: not fired; the nonmember ends the group
+        client.wait_table("root")
+        self.no_change(client, b"", "")
+        self.assertEqual(self.mode(), "1")            # copy mode itself is untouched
+        client.send("q")                              # in root, q is copy mode's cancel
+        self.assertTrue(brharness.wait_until(lambda: self.mode() == "0"), "q did not leave copy mode")
+        client.send("q")                              # plain text again
+        self.wait_pane(b"q")
+        client.wait_table("root")
+        self.enter(client, "f", "gamma")              # nothing stale: a fresh entry works
+        self.wait_trace("F")
+        client.wait_table("root")
+        self.enter(client, "v", "view")
+        client.send("q")                              # q AT ONCE is a NONMEMBER of view: the group ends...
+        client.wait_table("root")
+        self.assertEqual(self.mode(), "1")            # ...and copy mode stays
+        client.send("q")                              # the second q, from root, exits
+        self.assertTrue(brharness.wait_until(lambda: self.mode() == "0"), "second q did not leave copy mode")
+        self.wait_trace("F")
+        self.assertEqual(self.srv.pane_bytes(), b"q")
+
+
+class ReadOnlyClientTests(LeaderCase):
+    """attach -r (spec_gaps G19): the entry press is refused by tmux after switch-client -T already ran; the
+    client recovers on the next key. Documented, not worked around (PRD forbids interceptors)."""
+
+    def test_read_only_client_shows_the_error_and_recovers_on_the_next_key(self):
+        self.load(brharness.Fixture.second_keymap(repeat_ms=WIDE_MS))
+        writer = self.attach()
+        reader = ReadOnlyPtyClient(self.srv)
+        self.addCleanup(reader.close)
+        reader.attach()
+        clients = self.srv.run("list-clients", "-F", "#{client_name} #{client_readonly}").stdout
+        self.assertIn("%s 1" % reader.name, clients, "the read-only client is not listed with client_readonly 1")
+        for attempt in (1, 2):                        # refused, then recovered and refused again
+            self.press(reader, b"\x01", "prefix")     # switch-client -T is allowed for a read-only client...
+            reader.send("f")                          # ...send-keys -K is not: the error reaches ITS terminal
+            reader.read_until("read-only")
+            self.assertEqual(self.table(reader), "root")
+            self.assertEqual((self.srv.trace(), self.srv.pane_bytes()), ("", b""))
+            reader.send("g")                          # the next key: no second error, nothing anywhere
+            self.assert_no_message(reader, "read-only")
+            self.assertEqual(self.table(reader), "root")
+        self.enter(writer, "f", "gamma")              # the writable client is unaffected
+        self.wait_trace("F")
+        reader.send("g")
+        self.no_change(reader, b"", "F")
+        self.assertEqual((self.table(writer), self.table(reader)), ("gamma", "root"))
 
 
 if __name__ == "__main__":

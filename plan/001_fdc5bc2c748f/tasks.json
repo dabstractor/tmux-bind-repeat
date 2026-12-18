@@ -521,7 +521,7 @@
               "type": "Task",
               "id": "P1.M4.T1",
               "title": "Input semantics through a real client (tests/test_input.py)",
-              "status": "Planned",
+              "status": "Ready",
               "description": "SPEC 'Input and lifetime model' and fixtures 'Real PTY, two clients' / 'PTY + normal text ...'; BR2, BR3, BR5, BR6.",
               "subtasks": [
                 {
@@ -547,7 +547,7 @@
                   "type": "Subtask",
                   "id": "P1.M4.T1.S2",
                   "title": "Native prefix, custom root-to-prefix dispatcher, prefix during repeat, copy mode",
-                  "status": "Researching",
+                  "status": "Complete",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M4.T1.S1"
@@ -566,7 +566,7 @@
                   "type": "Subtask",
                   "id": "P1.M4.T1.S3",
                   "title": "Table name verbatim without a theme (synthetic status line)",
-                  "status": "Planned",
+                  "status": "Ready",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M4.T1.S1"
