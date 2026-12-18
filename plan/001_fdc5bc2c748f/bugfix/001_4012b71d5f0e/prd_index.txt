@@ -1,0 +1,12 @@
+h1.0 Bug Fix Requirements
+ h2.0 Overview
+ h2.1 Critical Issues (Must Fix)
+ h2.2 Major Issues (Should Fix)
+ h2.3 Minor Issues (Nice to Fix)
+  h3.0 Issue 1: Plugin-path gate misses tmux's #() format: a '#(' in the checkout path runs a shell command on every bind-repeat
+  h3.1 Issue 2: Version floor misreads OpenBSD-style 'tmux openbsd-7.N' as 7.N >= 3.8
+  h3.2 Issue 3: Removal recipe silently no-ops for the supported ';' key (needs ';' at the tmux CLI boundary)
+ h2.4 Testing Summary
+ h2.5 Recommendations
+---
+para:15 list:2
