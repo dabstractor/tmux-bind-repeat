@@ -409,7 +409,7 @@
               "type": "Task",
               "id": "P1.M3.T3",
               "title": "Optional declarations file loading and readiness",
-              "status": "Researching",
+              "status": "Ready",
               "description": "SPEC step 5 and 'Public interface' @bind-repeat-file: read once, validate, source synchronously in a new parse with a recursion guard; propagate errors; BR1, BR8.",
               "subtasks": [
                 {
@@ -438,7 +438,7 @@
                   "type": "Subtask",
                   "id": "P1.M3.T3.S2",
                   "title": "Synchronous source-file with recursion guard and error propagation",
-                  "status": "Ready",
+                  "status": "Complete",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M3.T3.S1"
@@ -461,7 +461,7 @@
                   "type": "Subtask",
                   "id": "P1.M3.T3.S3",
                   "title": "File-failure semantics and TPM-visible diagnostics",
-                  "status": "Researching",
+                  "status": "Ready",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M3.T3.S2"

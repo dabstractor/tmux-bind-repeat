@@ -71,9 +71,10 @@ GATE_SHIM = ('#!/bin/sh\n'
 
 
 def gate_calls(socket):
-    """The gate's exact five server calls, in order: the complete read-only sequence (no set/bind anywhere)."""
+    """The guard's read, then the gate's exact five server calls, in order: the complete read-only sequence (no set/bind)."""
     head = ["-N", "-S", socket]
-    return [head + ["-V"],
+    return [head + GUARD_READ,
+            head + ["-V"],
             head + ["show-options", "-s", "command-alias"],
             head + ["display-message", "-p", "#{q:pid}"],
             head + ["run-shell", 'test "#{1}" = x', "x"],
@@ -100,9 +101,10 @@ def scan_calls(socket, indices):
     return reads + [head + ["-sv", "command-alias[%d]" % n] for n in indices]
 
 
-DELEGATED = ("show-options", "display-message", "run-shell", "set-option", "bind-key", "list-keys")
+DELEGATED = ("show-options", "display-message", "run-shell", "set-option", "bind-key", "list-keys", "source-file")
 #   the entry's writes and the adapter job's bind-key/list-keys reach the owned server through the shim; the exact
-#   call-sequence assertions still catch any call the entry should not make
+#   call-sequence assertions still catch any call the entry should not make. source-file reaches the OWNED server:
+#   the declarations file is parsed for real; the adapter jobs it runs go through this shim too
 FOREIGN = "tmux-bind-repeat: command alias bind-repeat at command-alias[%d] was not installed by this checkout (it does not match the ownership record); remove it or rename yours"
 AMBIGUOUS = "tmux-bind-repeat: command alias bind-repeat is declared more than once (at %s); tmux would run only the lowest; remove every entry but one, then reload"
 CHANGED = "tmux-bind-repeat: the command alias at command-alias[%d] changed after this checkout registered it and no longer matches '@_bind_repeat_alias'; restore that value or remove the entry and both '@_bind_repeat_*' options, then reload"
@@ -111,6 +113,12 @@ FILE_OPTION = "@bind-repeat-file"   # a GLOBAL SESSION option (SPEC Public inter
 FILE_READ = ["show-options", "-gv", FILE_OPTION]   # load_file reads it exactly once per invocation, after the alias
 NOT_ABSOLUTE = "tmux-bind-repeat: @bind-repeat-file must be an absolute path without glob characters: %s"
 NOT_READABLE = "tmux-bind-repeat: @bind-repeat-file is not a readable file: %s; point it at one readable file by absolute path, or unset it (tmux set -gu @bind-repeat-file) to register the alias only"
+SOURCING = "@_bind_repeat_sourcing"   # the recursion flag (G11): a GLOBAL SESSION option — a job inside a sourced file reads it with -gv (probed)
+GUARD_READ = ["show-options", "-gv", SOURCING]   # the FIRST server call of every load: the guard at the top of the entry
+GUARD_SET = ["set-option", "-g", SOURCING, "1"]
+GUARD_UNSET = ["set-option", "-gu", SOURCING]
+RECURSION = "tmux-bind-repeat: declarations file must not load the plugin or TPM"
+SOURCE_FAILED = "tmux-bind-repeat: failed to source %s: %s"   # (file, first line of what source-file reported)
 HELPER = "scripts/bind-repeat.sh"
 
 
@@ -400,7 +408,8 @@ class GateTests(GateCase):
                 proc = self.run_entry(tmux="abc,1,0")
                 self.assertEqual((proc.returncode, proc.stdout), (1, b""))
                 self.assertEqual(proc.stderr, (VERSION % reported).encode("utf-8"))
-                self.assert_calls([["-N", "-S", "abc", "-V"]] + [["-N", "-S", "abc"] + self.mirror(VERSION % reported)])
+                self.assert_calls([["-N", "-S", "abc"] + GUARD_READ, ["-N", "-S", "abc", "-V"]]
+                                  + [["-N", "-S", "abc"] + self.mirror(VERSION % reported)])
 
     def test_the_floor_and_newer_pass_by_integer_tuple(self):
         self.answer("show-options", out=alias_value(os.path.realpath(os.path.join(ROOT, HELPER))))   # the confirm read is answered
@@ -424,7 +433,8 @@ class GateTests(GateCase):
                 message = UNDETERMINED % printed
                 self.assertEqual((proc.returncode, proc.stdout), (1, b""))
                 self.assertEqual(proc.stderr, message.encode("utf-8"))
-                self.assert_calls([["-N", "-S", "abc", "-V"], ["-N", "-S", "abc"] + self.mirror(message)])
+                self.assert_calls([["-N", "-S", "abc"] + GUARD_READ, ["-N", "-S", "abc", "-V"],
+                                   ["-N", "-S", "abc"] + self.mirror(message)])
 
     def test_each_failed_check_aborts_with_its_message_and_no_binding(self):
         head = ["-N", "-S", "abc"]
@@ -439,7 +449,7 @@ class GateTests(GateCase):
                 proc = self.run_entry(tmux="abc,1,0")
                 self.assertEqual((proc.returncode, proc.stdout), (1, b""))
                 self.assertEqual(proc.stderr, message.encode("utf-8"))
-                self.assert_calls(gate_calls("abc")[:passed + 1] + [head + self.mirror(message)])   # the failing call logs too: no later check, nothing mutating
+                self.assert_calls(gate_calls("abc")[:passed + 2] + [head + self.mirror(message)])   # the failing call logs too (the guard read is call 0): no later check, nothing mutating
                 for ext in ("out", "rc"):   # strip the override: the next subTest needs the clean defaults
                     override = os.path.join(self.answers, cmd + "." + ext)
                     if os.path.exists(override):
@@ -483,7 +493,8 @@ class GateLoadTests(RegistrationCase):
     def test_an_older_tmux_answer_refuses_on_a_real_server_and_binds_nothing(self):
         before = self.keys()
         self.install_shim("3.4")
-        refusal = [["-V"], ["display-message", "-l", "tmux-bind-repeat: tmux 3.4 is not supported (need >= 3.8)"]]
+        refusal = [GUARD_READ,
+                   ["-V"], ["display-message", "-l", "tmux-bind-repeat: tmux 3.4 is not supported (need >= 3.8)"]]
         for recipe in ("explicit", "tpm"):
             with self.subTest(recipe=recipe):
                 n = len(self.calls())
@@ -519,6 +530,7 @@ class ScanCase(RegistrationCase):
             self.srv.run("set", "-s", "-u", name, check=False)
         self.srv.run("set", "-s", "-u", READY, check=False)   # readiness is this item's to reset too
         self.srv.run("set", "-g", "-u", FILE_OPTION, check=False)   # the declarations file is P1.M3.T3.S1's to reset too
+        self.srv.run("set", "-g", "-u", SOURCING, check=False)   # the recursion flag is P1.M3.T3.S2's to reset too
         if record is not None:
             self.srv.run("set", "-s", SCAN_RECORD[0], record[0])
             self.srv.run("set", "-s", SCAN_RECORD[1], str(record[1]))
@@ -539,15 +551,22 @@ class ScanCase(RegistrationCase):
         """'' or '1': readiness as the entry's reads see it (the real tmux, not the shim)."""
         return self.srv.run("show-options", "-sv", READY, check=False).stdout.rstrip("\n")
 
-    def scan(self, file=None, refused=None):
+    def sourcing(self):
+        """'' or '1': the recursion flag as the guard reads it (the real tmux, not the shim)."""
+        return self.srv.run("show-options", "-gv", SOURCING, check=False).stdout.rstrip("\n")
+
+    def scan(self, file=None, refused=None, source_error=None, inner=None):
         """Loads the checkout's entry against the owned server (delegating shim first on PATH) and returns the dumped
         scan globals. file: @bind-repeat-file's value during the load (None: left unset). refused: the exact line the
         load must print, exit 1, AFTER registration — the file is refused, nothing is sourced, the alias stays usable.
+        source_error: the exact line the load must print, exit 1, when sourcing a VALIDATED file fails — tmux may
+        still have installed the declarations around the bad one (P1.M3.T3.S2). inner: the calls a run-shell inside
+        the file makes through the shim, in order, expected between source-file and the flag's removal ([]: none).
         Asserts the WHOLE load against the state the scan reported: none | owned -> … the exact call sequence, ending
-        with ONE read of @bind-repeat-file (P1.M3.T3.S1; S2 sources FILE after it) and — when refused — that line's
-        mirror as the last call; foreign | ambiguous | changed -> exit 1, the state's REFUSALS line on stderr and in the
-        message line, nothing changed, the option not read; and readiness: '1' after every successful load and after
-        every file refusal, unset after an alias refusal."""
+        with ONE read of @bind-repeat-file; a validated file is then sourced behind the flag (set, source-file, the
+        inner calls, unset) or, when refused, with that line's mirror and nothing else; foreign | ambiguous | changed
+        -> exit 1, the state's REFUSALS line on stderr and in the message line, nothing changed, the option not read;
+        and readiness: '1' after every successful load, after every file refusal and after every file failure."""
         if file is not None:
             self.srv.run("set", "-g", FILE_OPTION, file)   # a global session option: set it before the snapshots
         socket = self.ws.socket_path
@@ -570,8 +589,9 @@ class ScanCase(RegistrationCase):
             self.assertEqual((proc.returncode, proc.stderr), (1, message.encode("utf-8") + b"\n"), proc.stdout)
             expected += [head + CLEAR_READY, head + mirror_call(message)]
         else:
-            self.assertEqual((proc.returncode, proc.stderr),
-                             (1, refused.encode("utf-8") + b"\n") if refused else (0, b""), proc.stdout)
+            self.assertEqual((proc.returncode, proc.stderr),                      # S1's refused line OR this item's
+                             (1, (refused or source_error).encode("utf-8") + b"\n") if (refused or source_error) else (0, b""),
+                             proc.stdout)                                         # source_error line; never both
             if result["state"] == "owned":
                 expected.append(head + ["show-options", "-sv", "command-alias[%s]" % result["index"]])
             if result["state"] == "none" or result["record_alias"] != value:   # nothing ours yet, or a stale value
@@ -581,18 +601,25 @@ class ScanCase(RegistrationCase):
                 expected.append(head + ["show-options", "-sv", READY])
                 if before_ready != "1":                                # … and restored when something cleared it
                     expected.append(head + ["set-option", "-s", READY, "1"])
-            expected.append(head + FILE_READ)                    # read once; nothing is sourced yet (S2 adds it here)
-            if refused:                                          # the read's verdict: the mirror is the last call; nothing
-                expected.append(head + mirror_call(refused))    # was written, cleared or sourced (G1)
+            expected.append(head + FILE_READ)
+            if refused:                                          # load_file refused the file: the mirror is the last call;
+                expected.append(head + mirror_call(refused))    # nothing was written, cleared or sourced (G1)
+            elif file:                                           # a validated file ('' is 'alias only'): sourced ONCE behind the flag (G11)
+                expected += [head + GUARD_SET, head + ["source-file", file]]
+                expected += [head + call for call in inner or []]   # what the file's run-shell did through the shim
+                expected.append(head + GUARD_UNSET)             # always, before any decision
+                if source_error:                                # the failure's mirror is the last call
+                    expected.append(head + mirror_call(source_error))
         self.assertEqual(self.calls()[n:], expected)
-        self.assertEqual(self.keys(), before_keys)
+        if result["state"] in REFUSALS or refused or not file:   # only these bind no keys — a sourced file installs its declarations
+            self.assertEqual(self.keys(), before_keys)
         if slot is None:                       # refused, or an unchanged reload: nothing written anywhere
             self.assertEqual(self.raw_values(), before_raw)
             self.assertEqual(self.record(), before_record)
         else:                                  # exactly one slot changed, exactly to our value; the record is the pair
             self.assertEqual(self.raw_values(), {**before_raw, slot: value})
             self.assertEqual(self.record(), (value, str(slot)))
-        self.assertEqual(self.ready(), "" if result["state"] in REFUSALS else "1")
+        self.assertEqual(self.ready(), "" if result["state"] in REFUSALS else "1")   # a failed file KEEPS readiness
         return result
 
 
@@ -967,7 +994,7 @@ class FileTests(ScanCase):
     or path and a remedy; the alias, the record and OUR readiness survive every file problem (G1; SPEC Diagnostics
     "Missing file: name the path, leave alias usable"). P1.M3.T3.S2 sources FILE after this validation."""
 
-    def fixture(self, name="repeat-keys.conf", text="display-message -p loaded\n"):
+    def fixture(self, name="repeat-keys.conf", text="# no declarations\n"):
         """A readable declarations file in a directory this test owns; returns its absolute path."""
         directory = tempfile.mkdtemp(prefix="br-file-")
         self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
@@ -997,9 +1024,9 @@ class FileTests(ScanCase):
                 self.assertEqual(self.ready(), "1")
                 self.assertNotIn("source-file", self.commands())
 
-    def test_a_readable_absolute_file_is_accepted_and_nothing_is_sourced_yet(self):
+    def test_a_readable_absolute_file_is_accepted_and_is_sourced_once(self):
         """A readable file by absolute path passes validation; a space, ']' and '$' in a name are not glob characters.
-        S1 stops at the read (S2 adds the source-file after it); the alias is installed exactly as with no file."""
+        S2 sources it right after the read; the alias is installed exactly as with no file."""
         for name in ("repeat-keys.conf", "my keys.conf", "a]b$.conf"):
             with self.subTest(name=name):
                 self.reset()
@@ -1058,6 +1085,108 @@ class FileTests(ScanCase):
         self.assertEqual(result["state"], "foreign")
         self.assertEqual([argv for argv in self.calls()[n:] if argv[3:] == FILE_READ], [])
         self.assertEqual(self.ready(), "")
+
+
+class SourceTests(ScanCase):
+    """P1.M3.T3.S2: source-file in a new parse behind the recursion guard. A valid file binds its declarations; a bad
+    declaration installs the good ones around it and names the file; a parse error rejects the whole file with tmux's
+    line; a file that loads the plugin is refused by the guard and leaves ONE alias. Readiness survives all of it (G1)."""
+
+    fixture = FileTests.fixture   # a readable file in a directory this test owns (self.addCleanup)
+
+    def adapter_line(self, key, table, command):
+        """The adapter's exact stderr line for one declaration — what tmux carries (-E) into source-file's output."""
+        cp = subprocess.run([SH, self.helper(), "s" + self.ws.socket_path, "k" + key, "t" + table, "c" + command, "x"],
+                            capture_output=True, timeout=30)
+        self.assertEqual(cp.returncode, 1, cp.stdout)
+        return cp.stderr.decode("utf-8").rstrip("\n")
+
+    def adapter_calls(self, key, table, command):
+        """The five shim-logged tmux calls one successful declaration makes: the key-table read, the member bind and
+        its confirm, the prefix dispatcher bind and its confirm (the adapter, P1.M2)."""
+        return [["show-options", "-gv", "key-table"],
+                ["bind-key", "-r", "-T", table, "--", key, command],
+                ["list-keys", "-1", "-T", table, "--", key],
+                ["bind-key", "-T", "prefix", "--", key, "switch-client", "-T", table,
+                 "\\;", "send-keys", "-K", "\\;", "refresh-client"],
+                ["list-keys", "-1", "-T", "prefix", "--", key]]
+
+    def table(self, name):
+        """`list-keys -T NAME` from the real server ('' also when the table does not exist: nothing was bound)."""
+        return self.srv.run("list-keys", "-T", name, check=False).stdout
+
+    def members(self, name):
+        """Keys bound with -r in table NAME."""
+        return sorted(re.findall(r"bind-key -r -T %s (\S+)" % re.escape(name), self.table(name)))
+
+    def test_a_valid_file_installs_its_declarations_and_keeps_readiness(self):
+        """Sourced once per load in a new parse (the alias was written by a previous CLI call): members and dispatchers
+        exist, exit 0 silent, ready '1', the flag never outlives the load; a reload sources it again, still silent."""
+        self.reset()
+        path = self.fixture(text="display-message -p loaded\nbind-repeat Left alpha 'resize-pane -L 2'\nbind-repeat Right alpha 'resize-pane -R 2'\n")
+        inner = self.adapter_calls("Left", "alpha", "resize-pane -L 2") + self.adapter_calls("Right", "alpha", "resize-pane -R 2")
+        self.assertEqual(self.scan(file=path, inner=inner)["state"], "none")
+        self.assertEqual(self.members("alpha"), ["Left", "Right"])
+        self.assertIn("-T prefix Left", self.table("prefix"))
+        self.assertEqual((self.ready(), self.record(), self.sourcing()), ("1", (self.value(), "1"), ""))
+        self.assertEqual(self.scan(file=path, inner=inner)["state"], "owned")
+        self.assertEqual(self.members("alpha"), ["Left", "Right"])          # BR7: no duplicates, nothing else
+        self.assertEqual((self.ready(), self.sourcing()), ("1", ""))
+
+    def test_one_bad_declaration_among_good_ones_installs_the_good_ones_and_names_the_file(self):
+        """The contract case: line 2 is refused by the adapter, lines 1 and 3 are installed — and source-file still
+        exits 0 (probed), so only the output tells. The line names the file and carries the adapter's BR8 diagnostic."""
+        self.reset()
+        path = self.fixture(text="bind-repeat Up beta 'display-message -p up'\n"
+                                 "bind-repeat Any beta 'display-message -p any'\n"
+                                 "bind-repeat Down beta 'display-message -p down'\n")
+        first = self.adapter_line("Any", "beta", "display-message -p any")
+        inner = self.adapter_calls("Up", "beta", "display-message -p up") + self.adapter_calls("Down", "beta", "display-message -p down")
+        self.assertEqual(self.scan(file=path, source_error=SOURCE_FAILED % (path, first), inner=inner)["state"], "none")
+        self.assertEqual(self.members("beta"), ["Down", "Up"])             # tmux continued past line 2
+        self.assertEqual((self.ready(), self.record(), self.raw_values(), self.sourcing()),
+                         ("1", (self.value(), "1"), {1: self.value()}, ""))
+
+    def test_a_parse_error_rejects_the_whole_file_and_names_path_and_line(self):
+        """tmux parses the whole file before running any of it: nothing is bound, and tmux's own `PATH:LINE:` text
+        (on stdout) is the first reported line."""
+        self.reset()
+        path = self.fixture(text="bind-repeat Up beta 'display-message -p up'\nthis-is-not-a-command\n")
+        line = "%s:2: unknown command: this-is-not-a-command" % path
+        self.assertEqual(self.scan(file=path, source_error=SOURCE_FAILED % (path, line))["state"], "none")
+        self.assertEqual(self.table("beta"), "")
+        self.assertEqual((self.ready(), self.raw_values(), self.sourcing()), ("1", {1: self.value()}, ""))
+
+    def test_a_file_that_loads_the_plugin_is_refused_by_the_recursion_guard_and_leaves_one_alias(self):
+        """run-shell of the entry from inside the declarations file: the inner entry reads the flag and refuses with
+        exactly two calls (no gate, no scan, no write, no second source-file); the outer load reports it with the
+        path; the one alias, the record and readiness are untouched; the flag is gone."""
+        self.reset()
+        self.assertEqual(self.scan()["state"], "none")
+        path = self.fixture(text='run-shell -E "sh \'%s\'"\n' % os.path.join(self.checkout, brharness.ENTRY_POINT))
+        n = len(self.calls())
+        self.assertEqual(self.scan(file=path, source_error=SOURCE_FAILED % (path, RECURSION),
+                                   inner=[GUARD_READ, mirror_call(RECURSION)])["state"], "owned")
+        inner = [argv for argv in self.calls()[n:] if argv[3:] == GUARD_READ]
+        self.assertEqual(len(inner), 2)                                      # the outer guard read, then the inner entry's only read
+        self.assertNotIn(["set-option", "-s", "command-alias[2]", self.value()], self.calls()[n:])   # no second slot
+        self.assertEqual((self.raw_values(), self.record(), self.ready(), self.sourcing()),
+                         ({1: self.value()}, (self.value(), "1"), "1", ""))
+
+    def test_the_guard_refuses_an_entry_started_while_the_flag_is_set_before_any_other_call(self):
+        """The guard is the first call of the entry: with the flag set, the entry makes exactly the read and the
+        mirror, prints RECURSION, exits 1 — before the gate, the scan, any write or any read of @bind-repeat-file."""
+        self.reset()
+        self.srv.run("set", "-g", SOURCING, "1")
+        env = dict(self.ws.env, TMUX=self.ws.socket_path + ",1,0")
+        env["PATH"] = os.path.dirname(self.shim) + os.pathsep + env["PATH"]
+        n = len(self.calls())
+        proc = subprocess.run([SH, os.path.join(self.checkout, brharness.ENTRY_POINT)], env=env, cwd="/",
+                              capture_output=True, timeout=30)
+        head = ["-N", "-S", self.ws.socket_path]
+        self.assertEqual((proc.returncode, proc.stderr), (1, RECURSION.encode("utf-8") + b"\n"), proc.stdout)
+        self.assertEqual(self.calls()[n:], [head + GUARD_READ, head + mirror_call(RECURSION)])
+        self.assertEqual((self.raw_values(), self.ready()), ({}, ""))     # nothing was registered by this entry
 
 
 if __name__ == "__main__":

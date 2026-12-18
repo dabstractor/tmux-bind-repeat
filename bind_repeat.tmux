@@ -50,6 +50,16 @@ gate_fail() {
     fail "$1"
 }
 
+# P1.M3.T3.S2: recursion guard (G11). load_file below sources the declarations file with @_bind_repeat_sourcing set;
+# that file must not load the plugin or TPM — an entry started from inside it would source the file again, without
+# end. Refuse FIRST: before the gate and before any read of the alias array, so such an entry writes nothing. The
+# flag is a global session option (probed: a run-shell job inside a sourced file reads it with -gv; -sv cannot).
+# First server call of every load; defined after gate_fail(), which it calls (before check_capabilities runs).
+SOURCING=@_bind_repeat_sourcing
+case $(t show-options -gv "$SOURCING" 2>/dev/null) in    # unset: "invalid option", exit 1 -> '' -> not sourcing
+    1) gate_fail "declarations file must not load the plugin or TPM" ;;
+esac
+
 check_capabilities() {
     # Context-free and read-only: a server that cannot answer is refused here, before any set-option or bind-key.
     gate_version=$(t -V) || gate_version=''   # "tmux 3.8a"; -V never contacts the server, -N -S are harmless
@@ -295,6 +305,23 @@ load_file() {
     if [ ! -f "$FILE" ] || [ ! -r "$FILE" ]; then
         gate_fail "@bind-repeat-file is not a readable file: $FILE; point it at one readable file by absolute path, or unset it (tmux set -gu @bind-repeat-file) to register the alias only"
     fi
-    # P1.M3.T3.S2: source "$FILE" here as ONE tmux argument, in a new parse behind the recursion guard (G11); P1.M3.T3.S3 reports its failures.
+    # P1.M3.T3.S2: source FILE synchronously in a NEW parse, as ONE tmux argument — never a constructed shell
+    # command, never run-shell -b (the load must not return before the declarations are bound, and the alias must
+    # exist when tmux parses the file: tmux expands aliases while parsing). The flag marks the parse for the guard at
+    # the top of this file and is cleared on every path. tmux continues past a declaration that fails and reports it
+    # as a message; source-file's exit status is that of the LAST job that reported one, so a bad declaration
+    # followed by a good one exits 0 (probed): the output decides, not the status. A parse error rejects the whole
+    # file and names path and line; the path is added here either way. Nothing here uninstalls the alias (G1).
+    t set-option -g "$SOURCING" 1
+    file_err=$(t source-file "$FILE" 2>&1)   # stdout (messages) and stderr (runtime errors) in one stream
+    file_rc=$?
+    t set-option -gu "$SOURCING" 2>/dev/null || :   # always; unsetting an unset option succeeds (probed)
+    case $file_err in
+        *" returned "[1-9]*) file_rc=1 ;;    # a job inside the file failed: "'CMD' returned N" is tmux's report
+    esac
+    if [ "$file_rc" -ne 0 ]; then
+        [ -n "$file_err" ] || file_err="tmux exited $file_rc"
+        gate_fail "failed to source $FILE: ${file_err%%"$LF"*}"   # the first reported line only (a path is fine to echo)
+    fi
 }
 load_file
