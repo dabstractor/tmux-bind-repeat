@@ -23,6 +23,7 @@ index first because `set -s -u command-alias` restores tmux's six built-in alias
 """
 
 import glob
+import hashlib
 import os
 import re
 import shlex
@@ -1379,6 +1380,198 @@ class TroubleshootingTests(unittest.TestCase):
         self.assertIn("| Group remains after editing |", table)
         self.assertIn("`tmux unbind-key -q -T <TABLE> <KEY>` and `tmux unbind-key -q -T prefix <KEY>`", table)
         self.assertIn("never clear a shared table", table)
+
+
+# --- P1.M4.T2.S1: cold start via both recipes, nondefault path, untouched HOME (BR1/BR7/BR9) ----
+
+PRD_DECLARATIONS = (   # PRD §2: one unquoted single command, one quoted two-command string (one argument)
+    "bind-repeat M-Up layout-repeat previous-layout",
+    "bind-repeat M-n move-repeat 'swap-window -t +1; select-window -t +1'",
+)
+MEMBER_LINES = (       # list-keys text, byte for byte (R5): the inner separator prints as backslash-semicolon
+    "bind-key -r -T layout-repeat M-Up previous-layout\n",
+    "bind-key -r -T move-repeat M-n swap-window -t +1 \\; select-window -t +1\n",
+)
+DISPATCHER_LINES = (   # TWO spaces after bind-key: the -r column is empty (R5)
+    "bind-key  -T prefix M-Up switch-client -T layout-repeat \\; send-keys -K \\; refresh-client\n",
+    "bind-key  -T prefix M-n switch-client -T move-repeat \\; send-keys -K \\; refresh-client\n",
+)
+README_FILE_LINE = '"$HOME/.config/tmux/repeat-keys.conf"'                        # README option value, quotes included
+DEEP_CHECKOUT = os.path.join("vendor plugins", "release 1.0", "tmux-bind-repeat")  # nondefault, nested, spaced
+OWN_OPTIONS = ("@_bind_repeat_alias", "@_bind_repeat_slot", READY)                # server options a load writes
+
+
+def tree(root):
+    """The root's own stat, then (relative path, kind, mode, size, mtime_ns, content digest) of every entry under
+    root, sorted: identical lists mean nothing was created, removed, rewritten or re-chmodded (BR9, R8)."""
+    info = os.lstat(root)
+    out = [(".", "d", oct(info.st_mode & 0o7777), info.st_size, info.st_mtime_ns, "")]
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for name in sorted(dirnames + filenames):
+            path = os.path.join(dirpath, name)
+            info = os.lstat(path)
+            digest = ""
+            if os.path.isfile(path):
+                with open(path, "rb") as handle:
+                    digest = hashlib.sha256(handle.read()).hexdigest()[:12]
+            out.append((os.path.relpath(path, root), "d" if os.path.isdir(path) else "f",
+                        oct(info.st_mode & 0o7777), info.st_size, info.st_mtime_ns, digest))
+    return out
+
+
+def added_removed(before, after):
+    """(lines only in after, lines only in before) of two show-options texts, as tmux printed them."""
+    return ([line for line in after.splitlines() if line not in before.splitlines()],
+            [line for line in before.splitlines() if line not in after.splitlines()])
+
+
+def bind_repeat_aliases(server):
+    """[(index, line)] of command-alias entries whose NAME is exactly bind-repeat, in show-options -s order (R2)."""
+    text = server.run("show-options", "-s", "command-alias").stdout
+    return [(int(index), line)
+            for line, index in re.findall(r'^(command-alias\[(\d+)\] "bind-repeat=.*)$', text, re.M)]
+
+
+class ColdStartTests(ProductCase):
+    """P1.M4.T2.S1: cold-start evidence for BR1 (registering binds nothing), BR7 (an unchanged reload moves
+    nothing; unrelated aliases, bindings, options and hooks survive) and BR9 (no install-location assumption, no
+    configuration write) on the REAL product through both README recipes. TPM's contract applies to the TPM-like
+    loads: the entry runs with its output discarded and its exit swallowed, so every check is an effect on the
+    server (research notes R1–R12)."""
+
+    UNRELATED_ALIAS = ("9", '"nav=select-window -t"')       # a user's own alias at a free slot (builtins hold 0..5)
+    UNRELATED_ROOT = ("bind-key", "-T", "root", "F1", "display-message", "root F1")
+    UNRELATED_HOOK = ("set-hook", "-g", "alert-activity", "display-message activity")
+
+    def second_server(self):
+        """A second private server on another socket of the same workspace, started like setUp's; stopped before
+        the workspace goes (R9)."""
+        srv = brharness.Server(self.ws.path("second.sock"), env=self.ws.env, root=self.ws.root)
+        self.addCleanup(srv.stop)
+        srv.start([], "sleep 60")
+        return srv
+
+    def seed(self, server):
+        """What a user's conf leaves on a fresh server: @plugin (the README line, before the runner), one alias,
+        one root binding, one hook — all of which the plugin must leave byte for byte (BR7, R10)."""
+        server.run("set-option", "-g", "@plugin", brharness.PLUGIN_NAME)
+        server.run("set-option", "-s", "command-alias[%s]" % self.UNRELATED_ALIAS[0], self.UNRELATED_ALIAS[1])
+        server.run(*self.UNRELATED_ROOT)
+        server.run(*self.UNRELATED_HOOK)
+
+    @staticmethod
+    def server_options(server):
+        return server.run("show-options", "-s").stdout
+
+    @staticmethod
+    def members_of(server, name):
+        """Keys bound with -r in table NAME on `server`, sorted (ProductCase.members is pinned to self.srv)."""
+        return sorted(re.findall(r"bind-key -r -T %s (\S+)" % re.escape(name),
+                                 server.run("list-keys", "-T", name, check=False).stdout))
+
+    def assert_one_alias(self, server, value):
+        """Exactly one command-alias entry named bind-repeat, at the recorded slot, holding `value` (the entry as
+        this checkout computes it); readiness is 1 (R2, R12)."""
+        entries = bind_repeat_aliases(server)
+        self.assertEqual(len(entries), 1, entries)
+        slot = server.run("show-options", "-sv", "@_bind_repeat_slot").stdout.strip()
+        self.assertEqual(entries[0][0], int(slot))
+        self.assertEqual(server.run("show-options", "-sv", "command-alias[%s]" % slot).stdout.rstrip("\n"), value)
+        self.assertEqual(server.run("show-options", "-sv", READY).stdout.strip(), "1")
+
+    def assert_register_only_footprint(self, before, srv):
+        """After a load WITHOUT declarations: keys, global options and hooks are byte-identical to `before`; the
+        server options gained exactly the ownership lines and the alias line, all sharing one value, and lost
+        nothing; no repeat table exists (R1, R3, R4)."""
+        self.assertEqual(srv.snapshot("keys", "options"), before["snapshot"])
+        self.assertEqual(srv.run("show-hooks", "-g").stdout, before["hooks"])
+        added, removed = added_removed(before["server"], self.server_options(srv))
+        self.assertEqual(removed, [])
+        slot = srv.run("show-options", "-sv", "@_bind_repeat_slot").stdout.strip()
+        self.assertEqual(sorted(line.split()[0] for line in added),
+                         sorted(OWN_OPTIONS + ("command-alias[%s]" % slot,)))
+        record = srv.run("show-options", "-sv", "@_bind_repeat_alias").stdout.rstrip("\n")
+        self.assertEqual(srv.run("show-options", "-sv", "command-alias[%s]" % slot).stdout.rstrip("\n"), record)
+        self.assertNotEqual(srv.run("list-keys", "-T", "layout-repeat", check=False).returncode, 0)
+
+    def test_register_only_binds_nothing_through_both_recipes(self):
+        """BR1/BR7: a cold server that loads the entry WITHOUT declarations keeps every key binding, global option
+        and hook byte for byte; the only additions are the alias and its ownership record; no repeat table exists —
+        through run-shell (this server) and through the TPM mimic (a second server)."""
+        self.seed(self.srv)
+        first = {"snapshot": self.srv.snapshot("keys", "options"),
+                 "hooks": self.srv.run("show-hooks", "-g").stdout,
+                 "server": self.server_options(self.srv)}
+        cp = self.explicit_load()                              # README recipe 2 without the source-file line
+        self.assertEqual((cp.returncode, cp.stdout, cp.stderr), (0, "", ""))
+        self.assert_register_only_footprint(first, self.srv)
+        self.assert_one_alias(self.srv, self.value())
+        second = self.second_server()
+        self.seed(second)
+        before = {"snapshot": second.snapshot("keys", "options"),
+                  "hooks": second.run("show-hooks", "-g").stdout,
+                  "server": self.server_options(second)}
+        out = second.load_entrypoint("tpm", self.checkout)     # recipe 1 without @bind-repeat-file, on THAT server
+        self.assertEqual((out["stdout"], out["stderr"]), ("", ""))   # TPM's contract: assert effects, never rc
+        self.assert_register_only_footprint(before, second)
+        self.assert_one_alias(second, self.value())
+
+    def test_tpm_like_load_with_the_file_option_binds_what_the_explicit_recipe_binds(self):
+        """BR1/BR7: through tmux's own parser, the unquoted single command and the quoted two-command string land as
+        the member bindings below with their prefix dispatchers; the TPM-like recipe's list-keys output is byte
+        identical to the explicit recipe's on a second server; an unchanged reload moves nothing (R5, R9)."""
+        path = self.fixture("\n".join(PRD_DECLARATIONS) + "\n")
+        self.tpm_load(path)                                   # @plugin, @bind-repeat-file, THEN the runner (README order)
+        second = self.second_server()
+        out = second.load_entrypoint("explicit", self.checkout, declarations=path)
+        self.assertEqual((out["stdout"], out["stderr"]), ("", ""))
+        for srv in (self.srv, second):
+            self.assertEqual(srv.run("list-keys", "-T", "layout-repeat").stdout, MEMBER_LINES[0])
+            self.assertEqual(srv.run("list-keys", "-T", "move-repeat").stdout, MEMBER_LINES[1])
+            self.assertEqual(srv.run("list-keys", "-T", "prefix", "M-Up").stdout, DISPATCHER_LINES[0])
+            self.assertEqual(srv.run("list-keys", "-T", "prefix", "M-n").stdout, DISPATCHER_LINES[1])
+            self.assertEqual(self.members_of(srv, "layout-repeat"), ["M-Up"])
+            self.assertEqual(self.members_of(srv, "move-repeat"), ["M-n"])
+            self.assert_one_alias(srv, self.value())
+        self.assertEqual(self.srv.snapshot("keys"), second.snapshot("keys"))   # byte-identical keymaps (R9)
+        first = (self.srv.snapshot("keys"), self.srv.snapshot("aliases"))
+        self.tpm_load(path)                                   # an unchanged reload (BR7): nothing moves
+        self.assertEqual((self.srv.snapshot("keys"), self.srv.snapshot("aliases")), first)
+        self.assertEqual(len(bind_repeat_aliases(self.srv)), 1)
+
+    def test_nondefault_spaced_checkout_loads_from_an_untouched_home(self):
+        """BR9: a checkout at a nested, spaced, nondefault path, loaded TPM-like with the README's own "$HOME/…"
+        line (expanded by tmux's config parser), binds the declarations and writes nothing under HOME or the XDG
+        directories — the trees are identical down to mode, size, mtime and digest (R6, R7, R8)."""
+        deep = self.ws.checkout(DEEP_CHECKOUT)
+        conf_dir = os.path.join(self.ws.home, ".config", "tmux")        # the README layout, under the pinned HOME
+        os.makedirs(conf_dir)
+        declarations = os.path.join(conf_dir, "repeat-keys.conf")
+        with open(declarations, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(PRD_DECLARATIONS) + "\n")
+        with open(os.path.join(self.ws.home, ".tmux.conf"), "w", encoding="utf-8") as handle:   # a user's conf: untouched
+            handle.write("set -g status-position top\n")
+        readme = self.ws.path("readme.conf")                  # the README's two lines, as a CONFIG file (R6)
+        with open(readme, "w", encoding="utf-8") as handle:
+            handle.write("set -g @plugin '%s'\nset -g @bind-repeat-file %s\n"
+                         % (brharness.PLUGIN_NAME, README_FILE_LINE))
+        self.srv.run("source-file", readme)
+        self.assertEqual(self.srv.run("show-options", "-gv", "@bind-repeat-file").stdout.strip(), declarations)
+        roots = (self.ws.home, self.ws.xdg_config_home, self.ws.xdg_data_home, self.ws.xdg_runtime_dir)
+        before = [tree(root) for root in roots]
+        options = self.srv.snapshot("options")
+        self.assertEqual(sorted(entry[0] for entry in before[0]),
+                         sorted([".", ".config", ".tmux.conf", ".config/tmux", ".config/tmux/repeat-keys.conf"]))
+        out = self.srv.load_entrypoint("tpm", deep)          # re-sets the same @plugin, then the runner (R10)
+        self.assertEqual((out["stdout"], out["stderr"]), ("", ""))
+        self.assertEqual([tree(root) for root in roots], before)        # BR9: no configuration write, anywhere
+        self.assertEqual(self.srv.snapshot("options"), options)          # BR7: no global option written
+        self.assert_one_alias(self.srv, alias_value(os.path.realpath(os.path.join(deep, HELPER))))
+        self.assertEqual(self.srv.run("list-keys", "-T", "layout-repeat").stdout, MEMBER_LINES[0])
+        self.assertEqual(self.srv.run("list-keys", "-T", "move-repeat").stdout, MEMBER_LINES[1])
+        self.assertEqual(self.srv.run("list-keys", "-T", "prefix", "M-n").stdout, DISPATCHER_LINES[1])
+        self.assertEqual(self.srv.run("show-options", "-gv", "@bind-repeat-file").stdout.strip(), declarations)
 
 
 if __name__ == "__main__":

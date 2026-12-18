@@ -593,7 +593,7 @@
                   "type": "Subtask",
                   "id": "P1.M4.T2.S1",
                   "title": "Cold start via both recipes, nondefault path with spaces, keymap snapshot",
-                  "status": "Ready",
+                  "status": "Complete",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M3.T4.S1"
