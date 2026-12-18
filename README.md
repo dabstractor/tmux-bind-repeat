@@ -74,7 +74,7 @@ against that tmux binary, from a fresh copy of this repository at a path contain
 
 | tmux | OS (`uname -srm`) | Suite | Date | Notes |
 | --- | --- | --- | --- | --- |
-| 3.8a | Linux 7.3.9-arch1-1 x86_64 | OK — 263 tests, 0 skipped | 2026-12-18 | reference version: timings in this README were measured on it |
+| 3.8a | Linux 7.3.9-arch1-1 x86_64 | OK — 269 tests, 0 skipped | 2026-12-18 | reference version: timings in this README were measured on it |
 
 Tested and rejected: tmux 3.8 (FAILED — 56 failures, 7 errors), 3.7c (FAILED — 88 failures, 32 errors), 3.6b (FAILED — 88 failures, 34 errors) and 3.6a (FAILED — 88 failures, 34 errors).
 tmux **3.8 and older are unsupported** even if `list-keys` shows the bindings: the `send-keys -K` dispatch the two-binding expansion relies on changed in 3.8 ([tmux issue 3476](https://github.com/tmux/tmux/issues/3476)), and the entry point refuses those versions before touching a binding. Only the versions in the table have passed; newer versions are untested until they are added here.

@@ -4,14 +4,14 @@
       "type": "Phase",
       "id": "P1",
       "title": "Bug-fix release: close the three Minor defects from the v1.0.0 bug hunt",
-      "status": "Ready",
+      "status": "Complete",
       "description": "Hardening follow-up to tmux-bind-repeat v1.0.0. The bug hunt (PRD Overview) found no Critical or Major defects and three Minor ones in the runtime scripts and README: BUG-001 the plugin-path gate accepts a '#(' that tmux executes at every bind-repeat, BUG-002 the version floor reads OpenBSD-style 'tmux openbsd-7.N' as a supported 7.N, BUG-003 the README removal recipe silently no-ops for the supported ';' key. Each fix ships with its regression test and the README text it touches (Mode A); a final task syncs the changeset-level docs (CHANGELOG, README overview). Findings for the PRP agents live in plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/architecture/ (system_context.md, bug_analysis.md, external_deps.md, spec_gaps.md).",
       "milestones": [
         {
           "type": "Milestone",
           "id": "P1.M1",
           "title": "Fix BUG-001, BUG-002 and BUG-003 and sync the release docs",
-          "status": "Ready",
+          "status": "Complete",
           "description": "Three independent fixes, each one Task with one Subtask (failing test, implementation, README text that rides with the change), followed by a documentation Task that depends on all three. Recommended order P1.M1.T1 -> P1.M1.T2 -> P1.M1.T3 -> P1.M1.T4: T1 and T2 both edit bind_repeat.tmux, tests/test_registration.py and the README troubleshooting table (different blocks and rows), so sequential execution avoids merge conflicts. Definition of done for every subtask: the full suite is green on tmux 3.8a (python3 -B -m unittest discover -s tests -p 'test_*.py'), shellcheck and sh -n are clean, and the README-reading tests still pass. SPEC.md and PRD.md are human-owned and never edited.",
           "tasks": [
             {
@@ -90,7 +90,7 @@
               "type": "Task",
               "id": "P1.M1.T4",
               "title": "Sync changeset-level documentation",
-              "status": "Ready",
+              "status": "Complete",
               "description": "Mode B catch-all for the whole changeset: the CHANGELOG entries under [Unreleased] and the README statements that only make sense once all three fixes are in place (the hand-maintained suite count in 'Supported tmux / OS', a final consistency sweep). Runs last by dependency.",
               "subtasks": [
                 {
@@ -119,7 +119,7 @@
                   "type": "Subtask",
                   "id": "P1.M1.T4.S2",
                   "title": "Sweep README against the shipped fixes and refresh the verified suite count",
-                  "status": "Ready",
+                  "status": "Complete",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M1.T1.S1",
