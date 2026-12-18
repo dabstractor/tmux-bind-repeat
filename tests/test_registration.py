@@ -15,6 +15,11 @@ read-only checks (command-alias array, #{q:}, run-shell arguments, #{q:N} escapi
 refusal is one stderr line mirrored into the message line, exit 1, and happens before any set-option
 or bind-key. The shims are gate-aware: direct execution answers from scripted files; the server-side
 shim delegates only read-only calls on the owned socket.
+
+P1.M3.T2.S1 adds scan_alias after the gate: the listing's indices (one sed pass), the ownership record
+(show-options -sv, a server option), one raw -sv per index, then ALIAS_STATE/ALIAS_INDEX/ALIAS_MATCHES/FREE_INDEX.
+Read-only; the exact call sequence of a successful load is gate_calls + scan_calls. Fixtures unset every listed
+index first because `set -s -u command-alias` restores tmux's six built-in aliases.
 """
 
 import glob
@@ -69,6 +74,26 @@ def gate_calls(socket):
             head + ["display-message", "-p", "#{q:pid}"],
             head + ["run-shell", 'test "#{1}" = x', "x"],
             head + ["run-shell", "-E", 'printf %s "#{q:1}"', "a b"]]
+
+
+SCAN_RECORD = ("@_bind_repeat_alias", "@_bind_repeat_slot")   # the ownership record: SERVER options (SPEC step 3)
+SCAN_FIELDS = ("state", "index", "free", "record_alias", "record_slot", "matches")
+# Dot-sources the entry (S1's DUMP pattern): at shell exit, even after the entry's own exit, prints the scan's globals.
+SCAN_DUMP = ('trap \'printf "%s\\n" "${ALIAS_STATE-}" "${ALIAS_INDEX-}" "${FREE_INDEX-}" '
+             '"${RECORD_ALIAS-}" "${RECORD_SLOT-}" "${ALIAS_MATCHES-}"\' 0; . "$0"')
+OWNED_VALUE = 'bind-repeat=run-shell -E "sh /p a/h.sh s#{q:socket_path} k#{q:1} t#{q:2} c#{q:3} x#{q:4}"'
+
+
+def array_indices(listing):
+    """Indices present in a `show-options -s command-alias` listing: the same prefix the entry's sed reads."""
+    return [int(m) for m in re.findall(r"(?m)^command-alias\[(\d+)\] ", listing)]
+
+
+def scan_calls(socket, indices):
+    """scan_alias's exact server calls: the listing, the two record reads, then one -sv per array index (listing order)."""
+    head = ["-N", "-S", socket, "show-options"]
+    reads = [head + ["-s", "command-alias"], head + ["-sv", "@_bind_repeat_alias"], head + ["-sv", "@_bind_repeat_slot"]]
+    return reads + [head + ["-sv", "command-alias[%d]" % n] for n in indices]
 
 
 def read_log(path):
@@ -156,7 +181,7 @@ class ContextTests(GateCase):
                 self.reset_log()
                 proc = self.run_entry(tmux=socket + ",603788,0")
                 self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
-                self.assert_calls(gate_calls(socket))   # the gate ran, read-only, and nothing else
+                self.assert_calls(gate_calls(socket) + scan_calls(socket, []))   # GATE_SHIM answers show-options with nothing: an empty array
 
     def test_unresolvable_plugin_directory_fails_closed(self):
         proc = self.run_entry(tmux="abc,1,0", argv0="/etc/passwd/bind_repeat.tmux")
@@ -194,7 +219,7 @@ class ContextTests(GateCase):
                 socket = self.ws.path("s ocket.sock")
                 plugin_dir, resolved = self.dump(entry, socket + ",603788,0")   # cwd=/ : $PWD is irrelevant
                 self.assertEqual((plugin_dir, resolved), (os.path.realpath(directory), socket))
-                self.assertEqual(self.tmux_argv(), gate_calls(socket) + [["-N", "-S", socket] + PROBE])   # gate, then the trap's probe
+                self.assertEqual(self.tmux_argv(), gate_calls(socket) + scan_calls(socket, []) + [["-N", "-S", socket] + PROBE])   # gate, then the trap's probe
 
 
 class RegistrationCase(unittest.TestCase):
@@ -293,7 +318,7 @@ class GateTests(GateCase):
                 self.answer("-V", out=reported)
                 proc = self.run_entry(tmux="abc,1,0")
                 self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
-                self.assert_calls(gate_calls("abc"))
+                self.assert_calls(gate_calls("abc") + scan_calls("abc", []))   # GATE_SHIM answers show-options with nothing: an empty array
 
     def test_unparseable_version_output_fails_closed(self):
         for out, rc, printed in (("tmux garbage", None, "tmux garbage"), ("", None, "nothing"), (None, 127, "nothing")):
@@ -336,6 +361,12 @@ class GateLoadTests(RegistrationCase):
             self.assertEqual(argv[:3], ["-N", "-S", self.ws.socket_path], argv)   # never a default server
             self.assertIn(argv[3], READ_ONLY, argv)
 
+    def assert_load_calls(self, calls):
+        """A successful load is exactly the gate's five read-only calls followed by the scan's (listing, two record reads,
+        one -sv per index present on THIS server), all naming the owned socket, nothing mutating."""
+        indices = array_indices(self.srv.run("show-options", "-s", "command-alias").stdout)
+        self.assertEqual(calls, gate_calls(self.ws.socket_path) + scan_calls(self.ws.socket_path, indices))
+
     def test_the_real_server_at_the_floor_passes_the_gate_through_both_recipes(self):
         before = self.keys()
         for recipe in ("tpm", "explicit"):
@@ -344,7 +375,7 @@ class GateLoadTests(RegistrationCase):
                 result = self.srv.load_entrypoint(recipe, self.checkout)
                 self.assertEqual((result["stdout"], result["stderr"]), ("", ""))
                 self.assertEqual(self.keys(), before)
-                self.assert_gate_only(self.calls()[n:])
+                self.assert_load_calls(self.calls()[n:])
 
     def test_an_older_tmux_answer_refuses_on_a_real_server_and_binds_nothing(self):
         before = self.keys()
@@ -362,6 +393,90 @@ class GateLoadTests(RegistrationCase):
                 for argv in self.calls()[n:]:
                     self.assertEqual(argv[:3], ["-N", "-S", self.ws.socket_path], argv)
         self.assertEqual(self.keys(), before)
+
+
+class ScanCase(RegistrationCase):
+    """The private server with its command-alias array and ownership record set EXPLICITLY through srv.run (the real
+    tmux, not the shim), and the entry dot-sourced so the scan's globals can be read back."""
+
+    def listing(self):
+        return self.srv.run("show-options", "-s", "command-alias").stdout
+
+    def reset(self, aliases=None, record=None):
+        """aliases: {index: raw value}; record: (alias value, slot) or None. Unsets every listed index first
+        (`set -s -u command-alias` would restore the six 3.8a defaults), then applies the scenario."""
+        for n in array_indices(self.listing()):
+            self.srv.run("set", "-s", "-u", "command-alias[%d]" % n)
+        for n, value in sorted((aliases or {}).items()):
+            self.srv.run("set", "-s", "command-alias[%d]" % n, value)
+        for name in SCAN_RECORD:   # unset of an unset option: rc 1 "invalid option", harmless
+            self.srv.run("set", "-s", "-u", name, check=False)
+        if record is not None:
+            self.srv.run("set", "-s", SCAN_RECORD[0], record[0])
+            self.srv.run("set", "-s", SCAN_RECORD[1], str(record[1]))
+
+    def scan(self):
+        """Runs the checkout's entry against the owned server (delegating shim first on PATH, as for the server's jobs)
+        and returns the dumped globals. Asserts: exit 0, silent, keys and array byte-identical, and the exact
+        read-only call sequence gate + scan for the indices this server had."""
+        socket = self.ws.socket_path
+        before_keys, before_listing = self.keys(), self.listing()
+        indices = array_indices(before_listing)
+        n = len(self.calls())
+        env = dict(self.ws.env, TMUX=socket + ",1,0")
+        env["PATH"] = os.path.dirname(self.shim) + os.pathsep + env["PATH"]
+        proc = subprocess.run([SH, "-c", SCAN_DUMP, os.path.join(self.checkout, brharness.ENTRY_POINT)],
+                              env=env, cwd="/", capture_output=True, timeout=30)
+        self.assertEqual((proc.returncode, proc.stderr), (0, b""), proc.stdout)
+        lines = proc.stdout.decode("utf-8", "surrogateescape").splitlines()
+        self.assertEqual(len(lines), len(SCAN_FIELDS), lines)
+        self.assertEqual(self.calls()[n:], gate_calls(socket) + scan_calls(socket, indices))
+        self.assertEqual(self.listing(), before_listing)   # the scan mutated nothing (a stray set is also caught above)
+        self.assertEqual(self.keys(), before_keys)
+        return dict(zip(SCAN_FIELDS, lines))
+
+
+class ScanTests(ScanCase):
+    NONE = {"state": "none", "index": "", "record_alias": "", "record_slot": "", "matches": ""}
+
+    def test_empty_array_is_none_with_free_slot_1(self):
+        self.reset()
+        self.assertEqual(array_indices(self.listing()), [])   # the fixture really is empty (tmux lists a bare "command-alias")
+        self.assertEqual(self.scan(), dict(self.NONE, free="1"))
+
+    def test_foreign_alias_among_unrelated_aliases_is_foreign_and_changes_nothing(self):
+        aliases = {1: "splitp=split-window", 3: "info=show-messages -JT", 5: "bind-repeat=display-message nope"}
+        self.reset(aliases)
+        self.assertEqual(self.scan(), {"state": "foreign", "index": "5", "free": "2", "record_alias": "", "record_slot": "", "matches": "5"})
+        self.reset(aliases, record=(OWNED_VALUE, 5))   # a record that does not match the entry: still foreign, never hijacked
+        self.assertEqual(self.scan(), {"state": "foreign", "index": "5", "free": "2", "record_alias": OWNED_VALUE, "record_slot": "5", "matches": "5"})
+
+    def test_two_bind_repeat_entries_are_ambiguous_whatever_the_record_says(self):
+        self.reset({2: "bind-repeat=display-message one", 4: "bind-repeat=display-message two"})
+        self.assertEqual(self.scan(), {"state": "ambiguous", "index": "2", "free": "1", "record_alias": "", "record_slot": "", "matches": "2 4"})
+        self.reset({2: OWNED_VALUE, 4: "bind-repeat=display-message two"}, record=(OWNED_VALUE, 2))
+        self.assertEqual(self.scan(), {"state": "ambiguous", "index": "2", "free": "1", "record_alias": OWNED_VALUE, "record_slot": "2", "matches": "2 4"})
+
+    def test_matching_record_is_owned_at_the_recorded_index(self):
+        self.reset({6: OWNED_VALUE}, record=(OWNED_VALUE, 6))
+        self.assertEqual(self.scan(), {"state": "owned", "index": "6", "free": "1", "record_alias": OWNED_VALUE, "record_slot": "6", "matches": "6"})
+        self.reset({6: OWNED_VALUE}, record=(OWNED_VALUE, ""))   # a record without its slot proves nothing: foreign, never hijacked
+        self.assertEqual(self.scan(), {"state": "foreign", "index": "6", "free": "1", "record_alias": OWNED_VALUE, "record_slot": "", "matches": "6"})
+        self.reset({1: "splitp=split-window", 3: "info=show-messages -JT", 6: OWNED_VALUE}, record=(OWNED_VALUE, 6))
+        self.assertEqual(self.scan(), {"state": "owned", "index": "6", "free": "2", "record_alias": OWNED_VALUE, "record_slot": "6", "matches": "6"})
+
+    def test_a_record_without_its_array_entry_is_not_ownership(self):
+        self.reset(record=(OWNED_VALUE, 3))
+        self.assertEqual(self.scan(), dict(self.NONE, record_alias=OWNED_VALUE, record_slot="3", free="1"))
+
+    def test_only_the_complete_name_matches(self):
+        self.reset({1: "bind-repeat-x=display-message a", 2: "xbind-repeat=display-message b",
+                    3: "Bind-Repeat=display-message c", 4: "bind-repeat", 5: "=display-message d", 6: ""})
+        self.assertEqual(self.scan(), dict(self.NONE, free="7"))   # every index 1..6 is occupied, none is ours
+
+    def test_free_index_is_the_lowest_absent_slot_from_one(self):
+        self.reset({0: "z=display-message", 1: "a=display-message", 2: "b=display-message", 5: "c=display-message"})
+        self.assertEqual(self.scan(), dict(self.NONE, free="3"))   # index 0 occupied is irrelevant: 1,2,5 taken → 3
 
 
 if __name__ == "__main__":
