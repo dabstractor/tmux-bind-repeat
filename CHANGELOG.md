@@ -24,7 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Installation with TPM (`set -g @plugin 'dabstractor/tmux-bind-repeat'` before the TPM runner) and without TPM
   (`run-shell` of `bind_repeat.tmux` followed by `source-file` of the declarations) — both documented in README.
 - Supported matrix: tmux 3.8a on Arch Linux (`Linux 7.3.9-arch1-1 x86_64`) passed the full release suite
-  (263 tests, 0 skipped); tmux 3.8, 3.7c, 3.6b and 3.6a were tested and rejected, and tmux 3.7 and older are
+  (263 tests, 0 skipped); tmux 3.8, 3.7c, 3.6b and 3.6a were tested and rejected; tmux 3.8 and older are
   unsupported because the `send-keys -K` dispatch the two-binding expansion relies on changed in 3.8
   ([tmux issue 3476](https://github.com/tmux/tmux/issues/3476)).
 - Project license: MIT (see [LICENSE](LICENSE)).
@@ -32,8 +32,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Minimum supported tmux set to 3.8 from the matrix evidence — the first release whose `send-keys -K` dispatch
-  the two-binding expansion relies on ([tmux issue 3476](https://github.com/tmux/tmux/issues/3476)); tmux 3.7
-  and older are unsupported even if `list-keys` still shows the bindings, and the entry point refuses them.
+  the two-binding expansion relies on ([tmux issue 3476](https://github.com/tmux/tmux/issues/3476)); tmux 3.8
+  and older are unsupported even if `list-keys` still shows the bindings; the entry point refuses
+  versions below 3.8.
 - README rewritten as the release README: install recipes, public interface, declaration rules, troubleshooting,
   limitations, upgrade and uninstall.
 
@@ -47,7 +48,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Read-only clients (`attach -r`) cannot trigger entry.
 - An explicitly empty fourth argument is the only permitted extra, and tmux cannot tell it from an absent one.
 - `run-shell -b` (background load) is unsupported.
-- Leader behavior is measured on tmux 3.8a only, and tmux 3.7 and older are unsupported.
+- Leader behavior is measured on tmux 3.8a only, and tmux 3.8 and older are unsupported.
 
 [Unreleased]: https://github.com/dabstractor/tmux-bind-repeat/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/dabstractor/tmux-bind-repeat/releases/tag/v1.0.0

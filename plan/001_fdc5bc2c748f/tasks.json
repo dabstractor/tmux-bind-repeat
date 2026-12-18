@@ -4,7 +4,7 @@
       "type": "Phase",
       "id": "P1",
       "title": "tmux-bind-repeat v1 — standalone plugin, isolated proof, release docs",
-      "status": "Ready",
+      "status": "Complete",
       "description": "Deliver the native two-binding repeat plugin exactly as PRD/SPEC define it: an isolated disposable-server PTY harness and hand-written native control, the POSIX adapter (scripts/bind-repeat.sh), the TPM entry point (bind_repeat.tmux) with alias ownership, readiness and optional file loading, behavior verification of the real product (BR1–BR9), and release hygiene/matrix/documentation. No consumer config, no personal presets, no network, no workers.",
       "milestones": [
         {
@@ -679,7 +679,7 @@
           "type": "Milestone",
           "id": "P1.M5",
           "title": "Release: hygiene gate, version/OS matrix, documentation",
-          "status": "Ready",
+          "status": "Complete",
           "description": "PRD §6: one-command suite, evidence-based supported matrix, release README/CHANGELOG/LICENSE, final changeset-level doc sync.",
           "tasks": [
             {
@@ -791,7 +791,7 @@
               "type": "Task",
               "id": "P1.M5.T4",
               "title": "Sync changeset-level documentation",
-              "status": "Ready",
+              "status": "Complete",
               "description": "SOW §5 Mode B: whole-changeset docs (README overview/features/option lists) only make sense once everything is in place; runs last.",
               "subtasks": [
                 {
@@ -854,7 +854,7 @@
                   "type": "Subtask",
                   "id": "P1.M5.T4.S2",
                   "title": "Cross-link check and report human-owned spec drift",
-                  "status": "Ready",
+                  "status": "Complete",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M5.T4.S1"
