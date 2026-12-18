@@ -270,7 +270,7 @@
           "type": "Milestone",
           "id": "P1.M3",
           "title": "Entry point (bind_repeat.tmux): registration, ownership, file loading",
-          "status": "Planned",
+          "status": "Ready",
           "description": "SPEC steps 1–5: fail-closed context, capability gate, alias slot/ownership, readiness, optional synchronous declarations file, TPM packaging.",
           "tasks": [
             {
@@ -409,7 +409,7 @@
               "type": "Task",
               "id": "P1.M3.T3",
               "title": "Optional declarations file loading and readiness",
-              "status": "Ready",
+              "status": "Complete",
               "description": "SPEC step 5 and 'Public interface' @bind-repeat-file: read once, validate, source synchronously in a new parse with a recursion guard; propagate errors; BR1, BR8.",
               "subtasks": [
                 {
@@ -461,7 +461,7 @@
                   "type": "Subtask",
                   "id": "P1.M3.T3.S3",
                   "title": "File-failure semantics and TPM-visible diagnostics",
-                  "status": "Ready",
+                  "status": "Complete",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M3.T3.S2"
@@ -482,14 +482,14 @@
               "type": "Task",
               "id": "P1.M3.T4",
               "title": "Executable packaging for TPM and run-shell loading",
-              "status": "Planned",
+              "status": "Ready",
               "description": "SPEC 'Architecture' table: bind_repeat.tmux is the sole executable TPM entry point; checklist 2: both scripts pass sh -n with no Bash extensions.",
               "subtasks": [
                 {
                   "type": "Subtask",
                   "id": "P1.M3.T4.S1",
                   "title": "POSIX entry script orchestration, output discipline, double-load guard",
-                  "status": "Planned",
+                  "status": "Ready",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M3.T3.S3",
@@ -528,7 +528,7 @@
                   "type": "Subtask",
                   "id": "P1.M4.T1.S1",
                   "title": "Two groups, two clients: entry, direction change, nonmember, pane delivery",
-                  "status": "Planned",
+                  "status": "Researching",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M3.T4.S1",
