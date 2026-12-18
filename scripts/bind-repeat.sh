@@ -135,4 +135,6 @@ bind_dispatcher() {
 }
 
 bind_dispatcher
-# P1.M2.T2.S3: reload, replacement and collision semantics go here (the pair above is complete; re-binding replaces).
+# P1.M2.T2.S3: reload semantics are tmux's own — no registry. Every declaration runs bind-key twice more, so an
+# unchanged reload reproduces the same two bindings, a re-declaration replaces prefix[KEY] and TABLE[KEY] only, a key
+# moved to another table leaves its old member entry, and an explicit later bind wins until the declaration runs again.

@@ -1,0 +1,133 @@
+## 1. bare server: tables and line counts
+      1 bind-key -r -T prefix       C-Down                    resize-pane -D --
+      1 bind-key -r -T prefix       C-Left                    if-shell -F "#{?floating_pane_flag}" { resize-pane -R -1 } { resize-pane -L -- }
+      1 bind-key -r -T prefix       C-Right                   resize-pane -R --
+      1 bind-key -r -T prefix       C-Up                      if-shell -F "#{?floating_pane_flag}" { resize-pane -D -1 } { resize-pane -U -- }
+      1 bind-key -r -T prefix       DC                        refresh-client -c
+      1 bind-key -r -T prefix       Down                      select-pane -D
+      1 bind-key -r -T prefix       Left                      select-pane -L
+      1 bind-key -r -T prefix       M-Down                    resize-pane -D 5
+      1 bind-key -r -T prefix       M-Left                    if-shell -F "#{?floating_pane_flag}" { resize-pane -R -5 } { resize-pane -L 5 }
+      1 bind-key -r -T prefix       M-Right                   resize-pane -R 5
+      1 bind-key -r -T prefix       M-Up                      if-shell -F "#{?floating_pane_flag}" { resize-pane -D -5 } { resize-pane -U 5 }
+      1 bind-key -r -T prefix       Right                     select-pane -R
+      1 bind-key -r -T prefix       S-Down                    refresh-client -D 10
+      1 bind-key -r -T prefix       S-Left                    refresh-client -L 10
+      1 bind-key -r -T prefix       S-Right                   refresh-client -R 10
+      1 bind-key -r -T prefix       S-Up                      refresh-client -U 10
+      1 bind-key -r -T prefix       Up                        select-pane -U
+     78 bind-key    -T copy-mode
+     88 bind-key    -T copy-mode-vi
+     19 bind-key    -T move
+     76 bind-key    -T prefix
+     30 bind-key    -T root
+## 1b. bare prefix table keys (bound by default):
+Tab Space ! \" \# \$ \% & \' ( ) * , - . / 0 1 2 3 4 5 6 7 8 9 : \; < = > ? @ C D E L M T [ ] c d f g i l m n o p q r s t w x z \{ \} \~ prefix PPage BTab prefix prefix prefix prefix M-1 M-2 M-3 M-4 M-5 M-6 M-7 M-n M-o M-p prefix prefix prefix prefix C-b C-o C-z prefix prefix prefix prefix prefix prefix prefix prefix 
+## 1c. bare root table keys:
+MouseDown1Pane MouseDown1Status MouseDown1Border MouseDown1ScrollbarUp MouseDown1ScrollbarDown MouseDown1Control7 MouseDown1Control8 MouseDown1Control9 MouseDown2Pane MouseDown3Pane MouseDown3Status MouseDown3StatusLeft MouseDown3Empty MouseDrag1Pane MouseDrag1Border MouseDrag1ScrollbarSlider WheelDownStatus WheelUpPane WheelUpStatus DoubleClick1Pane TripleClick1Pane M-MouseDown3Pane M-MouseDown3Status M-MouseDown3StatusLeft M-MouseDown3Empty M-MouseDrag1Pane M-MouseDrag1Border C-MouseDown1Status C-MouseDrag1Pane C-MouseDrag1Empty 
+## 1d. bare aliases / options / hooks (first 6 lines each):
+command-alias[0] split-pane=split-window
+command-alias[1] splitp=split-window
+command-alias[2] "server-info=show-messages -JT"
+command-alias[3] "info=show-messages -JT"
+command-alias[4] "choose-window=choose-tree -w"
+command-alias[5] "choose-session=choose-tree -s"
+--
+activity-action other
+assume-paste-time 1
+base-index 0
+bell-action any
+default-command ''
+default-shell /usr/bin/zsh
+--
+after-bind-key
+after-capture-pane
+after-copy-mode
+after-display-message
+after-display-panes
+after-kill-pane
+## 2. unrelated state: alias, root binding, prefix binding, option, hook
+invalid option: my-alias
+## 3. declare three unbound keys (A alpha, B alpha, C beta)
+removed:
+< bind-key    -T prefix       C                         customize-mode -Z
+added:
+> bind-key -r -T alpha        A                         set-option -ag @trace A
+> bind-key -r -T alpha        B                         set-option -ag @trace B
+> bind-key -r -T beta         C                         set-option -ag @trace C
+> bind-key    -T prefix       A                         switch-client -T alpha \; send-keys -K \; refresh-client
+> bind-key    -T prefix       B                         switch-client -T alpha \; send-keys -K \; refresh-client
+> bind-key    -T prefix       C                         switch-client -T beta \; send-keys -K \; refresh-client
+## 4. re-declare unchanged x3 -> identical?
+after1 == after3 (byte-identical)
+## 5. change COMMAND of B -> diff vs after1
+removed:
+< bind-key -r -T alpha        B                         set-option -ag @trace B
+added:
+> bind-key -r -T alpha        B                         set-option -ag @trace B2
+## 6. key X in alpha then beta -> prefix X -> beta, 'alpha X' remains
+removed:
+< bind-key    -T prefix       X                         switch-client -T alpha \; send-keys -K \; refresh-client
+added:
+> bind-key -r -T beta         X                         set-option -ag @trace X
+> bind-key    -T prefix       X                         switch-client -T beta \; send-keys -K \; refresh-client
+prefix X: bind-key  -T prefix X switch-client -T beta \; send-keys -K \; refresh-client
+alpha X:  bind-key -r -T alpha X set-option -ag @trace X
+beta X:   bind-key -r -T beta X set-option -ag @trace X
+## 7. explicit later user binds win until re-declared
+prefix A: bind-key  -T prefix A display-message mine
+alpha A:  bind-key -r -T alpha A display-message also-mine
+after re-declare prefix A: bind-key  -T prefix A switch-client -T alpha \; send-keys -K \; refresh-client
+after re-declare alpha A:  bind-key -r -T alpha A set-option -ag @trace A
+root A (untouched): bind-key  -T root A display-message root-A
+## 8. user's PRIOR binding for the declared key is replaced; neighbouring key untouched
+removed:
+< bind-key    -T alpha        z                         display-message old-z-member
+< bind-key    -T prefix       z                         display-message old-z
+added:
+> bind-key -r -T alpha        z                         set-option -ag @trace Z
+> bind-key    -T prefix       z                         switch-client -T alpha \; send-keys -K \; refresh-client
+prefix w: bind-key  -T prefix w display-message user-w
+## 9. cold start on a second server vs the reloaded server (keys section only, then whole snapshot)
+invalid option: my-alias
+/tmp/brs3ymg2/keys-cold /tmp/brs3ymg2/keys-reloaded differ: byte 10, line 1
+keys differ:
+0a1,6
+> bind-key -r -T alpha        A                         set-option -ag @trace A
+> bind-key -r -T alpha        B                         set-option -ag @trace B2
+> bind-key -r -T alpha        X                         set-option -ag @trace X
+> bind-key -r -T alpha        z                         set-option -ag @trace Z
+> bind-key -r -T beta         C                         set-option -ag @trace C
+> bind-key -r -T beta         X                         set-option -ag @trace X
+219c225,227
+< bind-key    -T prefix       C                         customize-mode -Z
+---
+> bind-key    -T prefix       A                         switch-client -T alpha \; send-keys -K \; refresh-client
+> bind-key    -T prefix       B                         switch-client -T alpha \; send-keys -K \; refresh-client
+> bind-key    -T prefix       C                         switch-client -T beta \; send-keys -K \; refresh-client
+224a233
+> bind-key    -T prefix       X                         switch-client -T beta \; send-keys -K \; refresh-client
+241c250
+< bind-key    -T prefix       w                         choose-tree -Zw
+---
+> bind-key    -T prefix       w                         display-message user-w
+244c253
+< bind-key    -T prefix       z                         resize-pane -Z
+---
+> bind-key    -T prefix       z                         switch-client -T alpha \; send-keys -K \; refresh-client
+279a289
+> bind-key    -T root         A                         display-message root-A
+/tmp/brs3ymg2/cold /tmp/brs3ymg2/final1 differ: byte 27053, line 251
+251c251
+< bind-key    -T prefix       w                         choose-tree -Zw
+---
+> bind-key    -T prefix       w                         display-message user-w
+289a290
+> bind-key    -T root         A                         display-message root-A
+## 10. unbind-key -q exit codes: present / absent
+absent table+key -> 0
+present -> 0
+## 11. flag column padding: -r vs none
+bind-key -r -T alpha A set-option -ag @trace A
+bind-key  -T prefix A switch-c
+## 12. version: tmux 3.8a

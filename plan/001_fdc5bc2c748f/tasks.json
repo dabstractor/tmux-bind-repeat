@@ -137,7 +137,7 @@
           "type": "Milestone",
           "id": "P1.M2",
           "title": "Config-time adapter (scripts/bind-repeat.sh)",
-          "status": "Ready",
+          "status": "Complete",
           "description": "Validate the five tagged alias fields and install the two native bindings with precise diagnostics; BR1, BR2, BR7, BR8.",
           "tasks": [
             {
@@ -202,7 +202,7 @@
               "type": "Task",
               "id": "P1.M2.T2",
               "title": "Install the two native bindings",
-              "status": "Ready",
+              "status": "Complete",
               "description": "SPEC 'The two bindings': group member first, prefix dispatcher second; BR2, BR5, BR7.",
               "subtasks": [
                 {
@@ -245,7 +245,7 @@
                   "type": "Subtask",
                   "id": "P1.M2.T2.S3",
                   "title": "Reload, replacement and collision semantics",
-                  "status": "Ready",
+                  "status": "Complete",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M2.T2.S2",

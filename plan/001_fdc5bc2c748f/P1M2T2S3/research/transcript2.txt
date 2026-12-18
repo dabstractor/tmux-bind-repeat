@@ -1,0 +1,60 @@
+## alias
+exit=0
+7:command-alias[6] "my-alias=display-message alias-ok"
+count: 7
+## absent
+a -> 1 unknown key: a
+b -> 1 unknown key: b
+e -> 1 unknown key: e
+X -> 1 unknown key: X
+A -> 1 unknown key: A
+## pair
+## -1 all tables
+1:bind-key -r -T alpha a set-option -ag @trace A
+count: 1
+## padded
+bind-key -r -T alpha        a                         set-option -ag \
+@trace A$
+bind-key    -T prefix       (                         switch-client -\
+p$
+bind-key    -T prefix       )                         switch-client -\
+n$
+bind-key    -T prefix       L                         switch-client -\
+l$
+bind-key    -T prefix       a                         switch-client -\
+T alpha \\; send-keys -K \\; refresh-client$
+bind-key    -T prefix       g                         switch-client -\
+T move$
+bind-key    -T root         MouseDown1Status          switch-client -\
+t =$
+## long table padded
+bind-key -r -T a-very-long-table-name-1234567890 Q                   \
+      display-message x$
+bind-key -r -T a-very-long-table-name-1234567890 Q display-message x
+## hooks
+after-select-pane[0] display-message hook
+## S2 landed?
+# P1.M2.T2.S2: the prefix dispatcher goes here (bind-key -T prefix -- "$KEY_ARG" switch-cl
+tests/test_dispatcher.py
+## test_member
+13:import os
+14:import subprocess
+15:import unittest
+17:import brharness
+18:from test_adapter import SHAPE, AdapterCase, SH, SCRIPT, fields
+44:class MemberBindingTests(AdapterCase):
+45:    def setUp(self):
+50:    def assert_died(self, args, problem, remedy, words, secret=None):
+65:    def test_accepted_declaration_installs_the_member_then_proves_it(self):
+70:    def test_command_is_one_argv_element_and_is_never_split(self):
+84:    def test_key_arg_forms_reach_both_calls_after_the_separator(self):
+93:    def test_bind_failure_quotes_tmux_with_key_table_and_remedy(self):
+104:    def test_unconfirmed_binding_fails_closed(self):
+110:    def test_lone_separator_command_is_refused_before_any_bind(self):
+118:class MemberOnServerTests(unittest.TestCase):
+121:    def setUp(self):
+129:    def adapter(self, key="Left", table="alpha", command="display-message hi"):
+133:    def lines(self, table):
+139:    def test_commands_reach_the_server_as_one_command_list(self):
+150:    def test_rerun_replaces_the_entry_and_leaves_other_entries(self):
+163:    def test_literal_keys_and_tmux_failures_on_a_real_server(self):
