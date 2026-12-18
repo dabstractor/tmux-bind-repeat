@@ -1,0 +1,5 @@
+{
+  "hasIssues": true,
+  "issueCount": 2,
+  "summary": "Validation never executed (agent stopped after preflight; model route unresolved) and the pipeline gate ran zero checks — codebase is uncertified; no code findings were produced."
+}

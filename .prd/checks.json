@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "policy": { "timeout": 1800, "retry_max": 1, "kill_after": 30 },
+  "checks": [
+    {
+      "name": "shell-syntax",
+      "command": "sh -n bind_repeat.tmux && sh -n scripts/bind-repeat.sh && sh -n validate.sh",
+      "stage": "subtask",
+      "required": true,
+      "paths": ["bind_repeat.tmux", "scripts/**", "validate.sh"],
+      "description": "POSIX parse check (sh -n) over every shipped shell file: the entry point, the alias adapter and the validation gate. Proven on the clean worktree at cce86f3: all three parse, <1s."
+    },
+    {
+      "name": "shellcheck",
+      "command": "shellcheck -x bind_repeat.tmux scripts/bind-repeat.sh validate.sh",
+      "stage": "subtask",
+      "required": true,
+      "paths": ["bind_repeat.tmux", "scripts/**", "validate.sh"],
+      "description": "ShellCheck 0.12 static analysis over the same three shell files, no findings allowed. Proven on the clean worktree at cce86f3: zero findings, <1s."
+    },
+    {
+      "name": "test-suite",
+      "command": "python3 -B -m unittest discover -s tests -p 'test_*.py' -v",
+      "stage": "final",
+      "required": true,
+      "timeout": 1800,
+      "description": "The project's own unittest discovery over tests/ (16 test modules; brharness.py gives every test a private HOME/XDG workspace with a real tmux server and pty client, so BR1-BR9 are proven against real tmux, not mocks). This is the same discovery command tests/run_matrix.py uses. Proven on the clean worktree at cce86f3 against tmux 3.8a: full suite green."
+    }
+  ]
+}
