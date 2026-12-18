@@ -216,9 +216,16 @@ python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 
 `python3 -B tests/run_matrix.py --dry-run` shows which tmux binaries the release matrix behind [Supported tmux / OS](#supported-tmux--os) would run, without running it.
 
+## License
+
+Released under the [MIT License](LICENSE); copyright © 2026 dabstractor. Notable changes are recorded in
+[CHANGELOG.md](CHANGELOG.md).
+
 ## See also
 
 - [Product requirements](PRD.md) — experience, examples, scope and acceptance criteria.
 - [Technical specification](SPEC.md) — expansion, quoting, reloads, compatibility and isolated tests; the [standalone implementation checklist](SPEC.md#standalone-implementation-checklist) starts from a clean checkout.
+- [CHANGELOG.md](CHANGELOG.md) — notable changes per release.
+- [LICENSE](LICENSE) — the MIT license text.
 
 Every key, table name and command in this file is caller input, never a plugin default or a required fixture.
