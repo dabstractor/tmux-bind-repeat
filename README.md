@@ -2,7 +2,7 @@
 
 Press **prefix → Left → Right → Right** to resize three times. Now press `]` without the prefix: it should do whatever plain `]` normally does, **not** swap panes. Press **prefix → ] → [** to enter the swap group instead.
 
-Native `bind -r` makes keys repeatable in a table. `bind-repeat` gives each group its own table and makes **any member** the entry key: one line per key, any member continues the group, and tmux decides when repeating ends — no extra leader, mode toggle, timer script or shell on the repeat path. The first press does useful work exactly once, and keys outside your groups (plain text, root shortcuts) keep their native tmux behavior. No Python, Bash, TPM or status line required.
+Native `bind -r` makes keys repeatable in a table. `bind-repeat` gives each group its own table and makes **any member** the entry key: one line per key, any member continues the group, and tmux decides when repeating ends — no extra leader, mode toggle, timer script or shell on the repeat path. The first press does useful work exactly once, and keys outside your groups (plain text, root shortcuts) keep their native tmux behavior. Load it with TPM or one synchronous `run-shell` line; an optional `@bind-repeat-file` option sources your declarations right after the alias exists. No Python, Bash, TPM or status line required.
 
 Declarations look like this — every key, table and command is your choice:
 
@@ -18,7 +18,7 @@ Declaring a key replaces its existing prefix binding, just like `bind`. In parti
 
 ## Installation
 
-Target tmux 3.8+ on Unix with `/bin/sh`; support for earlier releases must be demonstrated, not inferred. No Python, Bash, TPM or statusline required by the plugin itself.
+Runs on tmux 3.8a on Unix with `/bin/sh` — the only version the release suite has passed. The entry point refuses anything older than 3.8; tmux 3.8 itself and older are unsupported ([Supported tmux / OS](#supported-tmux--os)). No Python, Bash, TPM or statusline required by the plugin itself.
 
 **With TPM:** create the declarations file first. Place these lines before the existing TPM runner. Keep only one runner, in its existing location.
 
@@ -28,7 +28,7 @@ set -g @bind-repeat-file "$HOME/.config/tmux/repeat-keys.conf"
 # Later, as usual: run '~/.tmux/plugins/tpm/tpm'
 ```
 
-After release, install with the user's normal TPM install chord (normally prefix + `I`), then reload the config. The file option is optional; it lets TPM be the last line. Use an absolute path after tmux expands `$HOME`.
+Install with your normal TPM install chord (normally prefix + `I`), then reload the config. The file option is optional; it lets TPM be the last line. Use an absolute path after tmux expands `$HOME`.
 
 **Without TPM:** clone the release into the path below, then load it synchronously. This also shows the explicit-source alternative for users who need precise ordering after other plugins. Choose **one** file-loading method, not both.
 
@@ -61,7 +61,7 @@ bind-repeat M-Down layout-repeat next-layout
 
 `set -g @bind-repeat-file "$HOME/.config/tmux/repeat-keys.conf"` names one tmux configuration file that the plugin sources in its own parse right after the alias is registered, so TPM can stay the last line of `tmux.conf`. Use an absolute path, after tmux expands `$HOME`; the option is read once per load and is never glob-expanded or split into a list. Unset or empty registers only the alias and you `source-file` the declarations yourself. A value that is not an absolute path or contains `*`, `?` or `[` is refused as `tmux-bind-repeat: @bind-repeat-file must be an absolute path without glob characters: <value>`; one that names no readable file as `tmux-bind-repeat: @bind-repeat-file is not a readable file: <path>` with a remedy. Nothing is sourced in either case, and the registered alias stays usable: `@bind-repeat-ready` stays `1`.
 
-**Try it:** with two panes side by side, press prefix + Left, then Right, then `.` quickly. Expect three adjustments, not four. Pause beyond both native repeat intervals. The next `.` is normal input. Press prefix + M-Up to start layout selection directly. Timing and decoded keys depend on tmux and the terminal; use `list-keys` and a real client to distinguish binding errors from terminal key translation.
+**Try it:** with two panes side by side, press prefix + Left, then Right, then `.` quickly. Expect three adjustments, not four. Pause beyond both native repeat intervals. The next `.` is normal input. Press prefix + M-Up to start layout selection directly (expected, untested on tmux 3.8a: the suite proves resize groups through a real client, not `previous-layout`). Timing and decoded keys depend on tmux and the terminal; use `list-keys` and a real client to distinguish binding errors from terminal key translation.
 
 **Why not inline?** tmux expands aliases while parsing, not while executing. Putting the declarations farther down the same file that runs TPM can appear to work on reload and fail on a fresh server. A separate parse is required. No generated shell fragments or delayed startup sleeps.
 
@@ -77,9 +77,9 @@ against that tmux binary, from a fresh copy of this repository at a path contain
 | 3.8a | Linux 7.3.9-arch1-1 x86_64 | OK — 263 tests, 0 skipped | 2026-12-18 | reference version: timings in this README were measured on it |
 
 Tested and rejected: tmux 3.8 (FAILED — 56 failures, 7 errors), 3.7c (FAILED — 88 failures, 32 errors), 3.6b (FAILED — 88 failures, 34 errors) and 3.6a (FAILED — 88 failures, 34 errors).
-tmux **3.7 and older are unsupported** even if `list-keys` shows the bindings: the `send-keys -K` dispatch the two-binding expansion relies on changed in 3.8 ([tmux issue 3476](https://github.com/tmux/tmux/issues/3476)), and the entry point refuses those versions before touching a binding. Only the versions in the table have passed; newer versions are untested until they are added here.
+tmux **3.8 and older are unsupported** even if `list-keys` shows the bindings: the `send-keys -K` dispatch the two-binding expansion relies on changed in 3.8 ([tmux issue 3476](https://github.com/tmux/tmux/issues/3476)), and the entry point refuses those versions before touching a binding. Only the versions in the table have passed; newer versions are untested until they are added here.
 
-**Why tmux 3.8.** tmux 3.8 or newer on Unix with `/bin/sh` — the first release whose `send-keys -K` dispatch the two-binding expansion relies on. The entry point refuses anything older before touching a binding, on stderr and in the message line (for example `tmux-bind-repeat: tmux <version> is not supported (need >= 3.8)`). It then asks the server — without a client, a key or any change — for what the alias needs: `command-alias` as an array option, the `#{q:}` shell escape and `run-shell` arguments with `-E`. Which versions passed the release matrix is listed under [Supported tmux / OS](#supported-tmux--os); the test suite itself develops against tmux 3.8a.
+**Why tmux 3.8a.** The floor is tmux 3.8 on Unix with `/bin/sh` — the first release whose `send-keys -K` dispatch the two-binding expansion relies on. The entry point refuses anything older before touching a binding, on stderr and in the message line (for example `tmux-bind-repeat: tmux <version> is not supported (need >= 3.8)`), then asks the server — without a client, a key or any change — for what the alias needs: `command-alias` as an array option, the `#{q:}` shell escape and `run-shell` arguments with `-E`. The floor is not the verified version: tmux 3.8 itself FAILED the release suite (56 failures, 7 errors), 3.8a is the only version that has passed it, and tmux 3.8 and older are therefore unsupported. Which versions passed the release matrix is listed under [Supported tmux / OS](#supported-tmux--os); the test suite itself develops against tmux 3.8a.
 
 ## Public interface
 
@@ -143,9 +143,9 @@ Choose TABLE names distinct from Tubular's style and leader names: Tubular style
 | Normal Meta shortcut fires | Verify the terminal sends the intended key and the first key was prefixed. | A different group's root shortcut is supposed to keep working. Use `list-keys` and a real client to distinguish a binding error from terminal key translation, and declare the key your terminal actually sends. |
 | Group remains after editing | Unbind both old entries explicitly; never clear a shared table. | A reload only adds and replaces: deleting or renaming a declaration leaves the old entries bound. Unbind both — `tmux unbind-key -q -T <TABLE> <KEY>` and `tmux unbind-key -q -T prefix <KEY>` — then restore your previous prefix binding, if any (see [Removal and uninstall](#removal-and-uninstall)). |
 | Bad declaration: a `tmux-bind-repeat: …` line names a key or table while the file loads | Check the declaration rules above: KEY is one tmux key; TABLE is a fresh name matching `[A-Za-z0-9_][A-Za-z0-9_-]*` and not `root`, `prefix`, `copy-mode`, `copy-mode-vi`, `view-mode` or the server's `key-table`; COMMAND is one nonblank string. | Only that declaration is skipped; fix the line and source the file again. |
-| `tmux-bind-repeat: failed to source <PATH>: …` in the message line at startup (TPM) or on stderr | The alias is registered and `@bind-repeat-ready` is `1` whatever the file did. For a bad declaration the other declarations are installed and only the named line was skipped; after a parse error (`PATH:LINE:`) nothing in the file ran. | Fix the file and load the plugin again. The message line shows the first line only (and tmux cuts it at the terminal width): run `sh ~/.config/tmux/plugins/tmux-bind-repeat/bind_repeat.tmux` inside a tmux pane to read the whole diagnostic. |
+| `tmux-bind-repeat: failed to source PATH: …` in the message line at startup (TPM) or on stderr | The alias is registered and `@bind-repeat-ready` is `1` whatever the file did. For a bad declaration the other declarations are installed and only the named line was skipped; after a parse error (`PATH:LINE:`) nothing in the file ran. | Fix the file and load the plugin again. The message line shows the first line only (and tmux cuts it at the terminal width): run `sh ~/.config/tmux/plugins/tmux-bind-repeat/bind_repeat.tmux` inside a tmux pane to read the whole diagnostic. |
 | `tmux-bind-repeat: no tmux server context` on stderr | The entry point ran without a tmux server to talk to — typically because it was `source-file`d or run from a plain shell. | Load it with TPM or the synchronous `run-shell` line; never `source-file` the entry script (see How it loads). |
-| `tmux-bind-repeat: tmux <version> is not supported (need >= 3.8)` | The server's tmux is older than the supported floor. | See [Supported tmux / OS](#supported-tmux--os): 3.7 and older are unsupported, and the entry point refuses them before touching a binding. |
+| `tmux-bind-repeat: tmux <version> is not supported (need >= 3.8)` | The server's tmux is older than the supported floor. | See [Supported tmux / OS](#supported-tmux--os): 3.8 and older are unsupported, and the entry point refuses them before touching a binding. |
 | `tmux-bind-repeat: plugin path '…' contains a single quote` (or a line break, or `$NAME`, `${NAME}` or `#{`) | The clone lives at a path tmux would break or expand inside the command alias. | Move the checkout to a path without that character and load again. |
 | `tmux-bind-repeat: @bind-repeat-file must be an absolute path without glob characters: <value>` | The option holds a relative path or one containing `*`, `?` or `[`. | Set one absolute path without those characters, or unset it (`tmux set -gu @bind-repeat-file`) to register only the alias. Nothing was sourced. |
 | `tmux-bind-repeat: @bind-repeat-file is not a readable file: <path>` | The option names no readable regular file. | Point it at one readable file by absolute path, or unset it (`tmux set -gu @bind-repeat-file`). Nothing was sourced and the alias stays usable. |
@@ -168,7 +168,7 @@ Choose TABLE names distinct from Tubular's style and leader names: Tubular style
 - The three-argument limit holds (an explicitly empty fourth argument is the only permitted extra, because tmux cannot tell it from an absent one — see [Declaration rules](#declaration-rules)).
 - `run-shell -b` (background load) is unsupported, and TPM may discard a load's output — hence the message-line mirror of errors.
 - Leader behavior is measured on tmux 3.8a only ([A different leader](#a-different-leader)).
-- tmux 3.7 and older are unsupported ([Supported tmux / OS](#supported-tmux--os)).
+- tmux 3.8 and older are unsupported ([Supported tmux / OS](#supported-tmux--os)).
 
 ## Reload and upgrade
 
@@ -208,7 +208,7 @@ Never `unbind-key -a` on a shared table, never clear the whole `command-alias` a
 
 ## Development
 
-Run the test suite against tmux 3.8+ on `PATH`. Every test runs its own isolated server; there is no network access.
+Run the test suite against tmux 3.8a on `PATH`. Every test runs its own isolated server; there is no network access. It needs Python 3 and `shellcheck` on `PATH`; missing tooling fails the gate rather than skipping.
 
 ```sh
 python3 -B -m unittest discover -s tests -p 'test_*.py' -v
