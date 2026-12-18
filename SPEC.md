@@ -104,6 +104,8 @@ unbind-key -q -T prefix Left
 # Then restore your previous prefix binding, if any.
 ```
 
+A declared `;` key must be written `\;` — quoted as `'\;'` in a shell — in **both** calls: `unbind-key -q -T <TABLE> '\;'` and `unbind-key -q -T prefix '\;'` (the escaping the plugin itself uses when it binds the key). A bare `;` is tmux's command separator: with `-q` the command exits 0 in silence and the binding and its table stay.
+
 For uninstall remove the declaration source and plugin loader. Existing server bindings are native and survive loader removal. Inspect `show-options -s command-alias` and remove only the confirmed owned array element with `set-option -su 'command-alias[INDEX]'` (substitute its number), plus owned metadata. Never recommend `unbind -a`, clearing the alias array, killing a server or resetting user options. A fresh server naturally starts without these registrations.
 
 ## Diagnostics and operational limits

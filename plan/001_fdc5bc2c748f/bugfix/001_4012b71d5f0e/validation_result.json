@@ -1,0 +1,1 @@
+{ "hasIssues": true, "issueCount": 2, "summary": "Two Minor documentation/behavior inconsistencies: SPEC removal recipe omits the '\\;' escaping the README fix added, and bind-repeat.sh forwards tmux error text despite 'never echoed in diagnostics'; the three bug fixes are present by inspection but the test suite and E2E phases did not complete." }

@@ -22,6 +22,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The README removal recipe states that a declared `;` key must be written `\;` — quoted as `'\;'` in a shell — in
   both `unbind-key` calls, the escaping the plugin itself uses when it binds the key. A bare `;` is tmux's
   command separator: with `-q` the command exited 0 in silence and the binding and its table stayed in place (BUG-003).
+- A failed `bind-key` at registration is reported without tmux's own error text: tmux's message for a refused
+  command repeats the command verbatim (`unknown command: <command>`), so forwarding it echoed the declaration's
+  COMMAND, contradicting the README's declaration rule that COMMAND is never echoed in diagnostics. The bind-failure
+  diagnostics now name KEY, TABLE and the tmux exit status with the remedy only, and tmux's stderr is discarded at
+  the call (both in the group-binding and the prefix-dispatcher step).
+- The SPEC's "Reload and removal" recipe states the same `\;` escaping as the README's removal section, so the two
+  documents no longer disagree on how to unbind a declared `;` key (a follow-up to BUG-003).
 
 ## [1.0.0] - 2026-12-18
 

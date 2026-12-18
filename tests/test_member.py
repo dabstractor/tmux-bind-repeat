@@ -3,8 +3,9 @@
 After the validators (P1.M2.T1.S1-S3) the adapter installs the repeatable member with
 `tmux -N -S SOCKET bind-key -r -T TABLE -- KEY COMMAND`: COMMAND is ONE argv element (the
 user's tmux command list, separators included) and is never split or re-parsed; KEY is the
-S2 KEY_ARG (a literal ';' arrives as '\\;'). tmux's stderr is quoted in the P1.M2.T1.S1
-diagnostic on failure; the entry is then proven with `list-keys -1 -T TABLE -- KEY`. A
+S2 KEY_ARG (a literal ';' arrives as '\\;'). On bind failure tmux's stderr is discarded (its text quotes the
+command) and the diagnostic names KEY, TABLE and the exit status; the entry is then proven with `list-keys -1 -T
+TABLE -- KEY`. A
 lone ';' COMMAND is refused first: it is a tmux command separator that unbinds the key
 silently. Shim tests pin the exact argv; private-server tests (brharness) pin what tmux
 3.8a lists, replacement on re-run and that unrelated entries survive.
@@ -92,14 +93,16 @@ class MemberBindingTests(AdapterCase):
             self.assertEqual(bind[4:], ["-r", "-T", "resize-repeat", "--", key_arg, "resize-pane -L 2"], key)
             self.assertEqual(proof[3:], ["list-keys", "-1", "-T", "resize-repeat", "--", key_arg], key)
 
-    def test_bind_failure_quotes_tmux_with_key_table_and_remedy(self):
-        self.env["TMUX_SHIM_BIND_FAIL"] = "NoSuchKey"
+    def test_bind_failure_names_key_table_exit_and_remedy_without_tmux_text(self):
+        # the shim's failure text embeds a secret: tmux's own message quotes the refused command, and the
+        # adapter must discard it instead of forwarding it into the diagnostic
+        self.env["TMUX_SHIM_BIND_FAIL"] = "unknown command: resize-pane -L 2; touch /tmp/x"
         self.assert_died(fields(key="NoSuchKey", command="resize-pane -L 2; touch /tmp/x"),
-                         "cannot bind KEY 'NoSuchKey' in TABLE 'resize-repeat' (tmux exit 1): unknown key: NoSuchKey",
+                         "cannot bind KEY 'NoSuchKey' in TABLE 'resize-repeat' (tmux exit 1)",
                          BIND_REMEDY % "NoSuchKey", ["show-options", "bind-key"], secret="/tmp/x")   # no proof call
         self.env["TMUX_SHIM_BIND_FAIL"] = "C-Nope"
         self.assert_died(fields(key="C-Nope", table="beta"),
-                         "cannot bind KEY 'C-Nope' in TABLE 'beta' (tmux exit 1): unknown key: C-Nope",
+                         "cannot bind KEY 'C-Nope' in TABLE 'beta' (tmux exit 1)",
                          BIND_REMEDY.replace("resize-repeat", "beta") % "C-Nope",
                          ["show-options", "bind-key"])
 
@@ -170,8 +173,8 @@ class MemberOnServerTests(unittest.TestCase):
         proc = self.adapter(key="C-Nope", command="display-message x")
         self.assertEqual((proc.returncode, proc.stdout), (1, b""), proc.stderr)
         self.assertEqual(proc.stderr.decode(),
-                         "tmux-bind-repeat: cannot bind KEY 'C-Nope' in TABLE 'alpha' (tmux exit 1): "
-                         "unknown key: C-Nope; expected bind-repeat KEY TABLE ...COMMAND...; check that "
+                         "tmux-bind-repeat: cannot bind KEY 'C-Nope' in TABLE 'alpha' (tmux exit 1); "
+                         "expected bind-repeat KEY TABLE ...COMMAND...; check that "
                          "'C-Nope' is a tmux key name and 'alpha' is a table of your own; see the README "
                          "troubleshooting table\n")
         self.assertEqual(len(self.lines("alpha")), 2)   # nothing bound for C-Nope

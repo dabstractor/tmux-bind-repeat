@@ -111,11 +111,11 @@ class DispatcherBindingTests(AdapterCase):
     def test_dispatcher_failure_reports_the_partial_change_with_the_remedy(self):
         self.env["TMUX_SHIM_PREFIX_FAIL"] = "1"
         self.assert_died(fields(command="resize-pane -L 2; touch /tmp/x"),
-                         partial("Left", "resize-repeat", "failed (tmux exit 1): error connecting to /tmp/br.sock (No such file or directory)"),
+                         partial("Left", "resize-repeat", "failed (tmux exit 1)"),
                          UNDO % ("resize-repeat", "Left"), secret="/tmp/x")
         self.assertEqual(self.words(), ["show-options", "bind-key", "list-keys", "bind-key"])   # member pair, no prefix proof
         before = len(self.tmux_argv())
-        self.assert_died(fields(key=";", table="beta"), partial(";", "beta", "failed (tmux exit 1): error connecting to /tmp/br.sock (No such file or directory)"),
+        self.assert_died(fields(key=";", table="beta"), partial(";", "beta", "failed (tmux exit 1)"),
                          UNDO % ("beta", ";"))
         self.assertEqual(self.words()[before:], ["show-options", "bind-key", "list-keys", "bind-key"])
 
@@ -126,9 +126,9 @@ class DispatcherBindingTests(AdapterCase):
         self.assertEqual(self.words(), ["show-options", "bind-key", "list-keys", "bind-key", "list-keys"])
 
     def test_member_failures_never_reach_the_dispatcher(self):
-        self.env["TMUX_SHIM_BIND_FAIL"] = "NoSuchKey"
-        self.assert_died(fields(key="NoSuchKey"), "cannot bind KEY 'NoSuchKey' in TABLE 'resize-repeat' (tmux exit 1): unknown key: NoSuchKey",
-                         BIND_REMEDY % "NoSuchKey")
+        self.env["TMUX_SHIM_BIND_FAIL"] = "unknown command: NoSuchKey; touch /tmp/x"   # embeds a secret
+        self.assert_died(fields(key="NoSuchKey"), "cannot bind KEY 'NoSuchKey' in TABLE 'resize-repeat' (tmux exit 1)",
+                         BIND_REMEDY % "NoSuchKey", secret="/tmp/x")
         self.assertEqual(self.words(), ["show-options", "bind-key"])
         self.env.pop("TMUX_SHIM_PREFIX_FAIL", None)
         self.assert_died(fields(command=";"), "unsupported COMMAND (length 1) for KEY 'Left' TABLE 'resize-repeat': a lone ';' is a tmux command separator and would unbind the key",

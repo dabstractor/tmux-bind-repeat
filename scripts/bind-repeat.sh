@@ -110,8 +110,10 @@ bind_member() {
         ';') die "unsupported COMMAND (length 1) for KEY '$KEY' TABLE '$TABLE': a lone ';' is a tmux command separator and would unbind the key" \
              "write a tmux command such as 'resize-pane -L 2', or two joined by ';', e.g. bind-repeat $KEY $TABLE 'resize-pane -L 2; display-message done'" ;;
     esac
-    TMUX_ERR=$(tmux -N -S "$SOCKET" bind-key -r -T "$TABLE" -- "$KEY_ARG" "$COMMAND" 2>&1) || \
-        die "cannot bind KEY '$KEY' in TABLE '$TABLE' (tmux exit $?): ${TMUX_ERR:-tmux printed no message}" \
+    # tmux's own error text quotes the refused command (e.g. `unknown command: <command>`), so it is discarded:
+    # the diagnostic names KEY, TABLE and the exit status only — COMMAND is never echoed (README declaration rules).
+    tmux -N -S "$SOCKET" bind-key -r -T "$TABLE" -- "$KEY_ARG" "$COMMAND" >/dev/null 2>/dev/null || \
+        die "cannot bind KEY '$KEY' in TABLE '$TABLE' (tmux exit $?)" \
             "check that '$KEY' is a tmux key name and '$TABLE' is a table of your own; see the README troubleshooting table"
     TMUX_LINE=$(tmux -N -S "$SOCKET" list-keys -1 -T "$TABLE" -- "$KEY_ARG" 2>&1) || \
         die "cannot confirm KEY '$KEY' in TABLE '$TABLE' after bind-key (tmux exit $?): ${TMUX_LINE:-tmux printed no message}" \
@@ -126,8 +128,9 @@ bind_dispatcher() {
     # element '\;' (a bare ';' is a command separator at the tmux CLI boundary and would run the rest at once).
     # Never -r, no copy of COMMAND, no send-keys to the pane, no timer. On failure the group binding stays installed:
     # report it and give the exact unbind — never unbind here.
-    TMUX_ERR=$(tmux -N -S "$SOCKET" bind-key -T prefix -- "$KEY_ARG" switch-client -T "$TABLE" '\;' send-keys -K '\;' refresh-client 2>&1) || \
-        die "group binding for KEY '$KEY' installed in TABLE '$TABLE'; prefix dispatcher failed (tmux exit $?): ${TMUX_ERR:-tmux printed no message}" \
+    # like bind_member: tmux's error text is discarded so it cannot echo the surrounding command list
+    tmux -N -S "$SOCKET" bind-key -T prefix -- "$KEY_ARG" switch-client -T "$TABLE" '\;' send-keys -K '\;' refresh-client >/dev/null 2>/dev/null || \
+        die "group binding for KEY '$KEY' installed in TABLE '$TABLE'; prefix dispatcher failed (tmux exit $?)" \
             "undo it with: tmux unbind-key -q -T '$TABLE' '$KEY'; then fix the cause and run the declaration again; see the README troubleshooting table"
     TMUX_LINE=$(tmux -N -S "$SOCKET" list-keys -1 -T prefix -- "$KEY_ARG" 2>&1) || \
         die "group binding for KEY '$KEY' installed in TABLE '$TABLE'; prefix dispatcher not confirmed (tmux exit $?): ${TMUX_LINE:-tmux printed no message}" \

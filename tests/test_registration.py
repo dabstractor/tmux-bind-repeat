@@ -1784,7 +1784,7 @@ class InvalidInputTests(ProductCase):
         before = state(self.srv)
         lines = (   # (line, fragment)
             ("bind-repeat M-Left alpha '$(touch %s)'" % sentinel,
-             "cannot bind KEY 'M-Left' in TABLE 'alpha' (tmux exit 1): unknown command: $(touch"),
+             "cannot bind KEY 'M-Left' in TABLE 'alpha' (tmux exit 1)"),   # tmux's text quoting the command is discarded
             ("bind-repeat M-Left 'x;touch %s' 'display-message -p x'" % sentinel,
              "invalid TABLE 'x;touch %s' for KEY 'M-Left': use ASCII letters, digits, '_' and '-', starting with a "
              "letter, digit or '_'" % sentinel),
@@ -1792,7 +1792,7 @@ class InvalidInputTests(ProductCase):
              "invalid KEY (length %d) for TABLE 'alpha': whitespace and control characters are not a key"
              % len("$(touch %s)" % sentinel)),
             ("bind-repeat '#{pid}' alpha 'display-message -p x'",
-             "cannot bind KEY '#{pid}' in TABLE 'alpha' (tmux exit 1): unknown key: #{pid}"),
+             "cannot bind KEY '#{pid}' in TABLE 'alpha' (tmux exit 1)"),
         )
         for line, fragment in lines:
             with self.subTest(line=line):
