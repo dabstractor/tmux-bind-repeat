@@ -32,7 +32,7 @@ class KeyValidationTests(AdapterCase):
         argv = [SH, "-c", DUMP_KEY, SCRIPT] + fields(key=key)
         proc = subprocess.run(argv, env=self.env, capture_output=True, timeout=10)
         self.assertEqual((proc.returncode, proc.stderr), (0, b""), proc.stdout)
-        self.assertEqual(self.tmux_calls(), 0)
+        self.assertEqual(self.other_calls(), [])  # P1.M2.T1.S3 reads the default key table once
         return proc.stdout.decode().split("\0")
 
     def test_keys_pass_through_unchanged(self):
@@ -44,7 +44,7 @@ class KeyValidationTests(AdapterCase):
     def test_literal_semicolon_is_escaped(self):
         self.assertEqual(self.read_back(";"), [";", "\\;", "resize-repeat", ""])
         self.assertEqual(self.read_back("\\;"), ["\\;", "\\;", "resize-repeat", ""])  # already escaped: verbatim
-        proc = self.run_adapter(fields(key=";", table="a;b", command="display-message ;"))
+        proc = self.run_adapter(fields(key=";", table="alpha", command="display-message ;"))
         self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
 
     def test_whitespace_and_control_keys_are_rejected_without_echo(self):

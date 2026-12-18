@@ -23,6 +23,8 @@ SH = "/bin/sh"
 SHIM = '#!/bin/sh\n{ printf \'%s\\0\' "$@"; printf \'\\n\'; } >> "$TMUX_SHIM_LOG"\nexit 0\n'
 # ". FILE ARGS" runs the script with the fields as "$@"; its variables stay set in this shell.
 DUMP = '. "$0" "$@"; printf \'%s\\0\' "$SOCKET" "$KEY" "$TABLE" "$COMMAND" "$EXTRA"'
+# The only tmux call the P1.M2.T1.S3 validators may make: reading the server's default key table.
+PROBE = ["-N", "-S", None, "show-options", "-gv", "key-table"]
 SHAPE = re.compile(
     r"^tmux-bind-repeat: (?P<problem>[^\n]+); "
     r"expected bind-repeat KEY TABLE \.\.\.COMMAND\.\.\.; (?P<remedy>[^\n]+)\n$"
@@ -67,6 +69,19 @@ class AdapterCase(unittest.TestCase):
         with open(self.log, "rb") as handle:
             return handle.read().count(b"\n")
 
+    def tmux_argv(self):
+        """Every tmux invocation as a list of argv lists (NUL-separated in the shim log)."""
+        if not os.path.exists(self.log):
+            return []
+        with open(self.log, "rb") as handle:
+            return [line.rstrip(b"\0").decode("utf-8", "surrogateescape").split("\0")
+                    for line in handle.read().split(b"\n") if line]
+
+    def other_calls(self):
+        """tmux invocations other than PROBE (P1.M2.T1.S3 reads the server's default key table)."""
+        return [argv for argv in self.tmux_argv()
+                if not (len(argv) == 6 and argv[:2] == PROBE[:2] and argv[3:] == PROBE[3:])]
+
     def assert_rejected(self, args, problem_fragment, secret=None):
         """Exit 1, empty stdout, the three-segment diagnostic with `problem_fragment`, zero tmux calls, and
         (when `secret` is given) the command text nowhere in the message."""
@@ -75,7 +90,7 @@ class AdapterCase(unittest.TestCase):
         match = SHAPE.match(proc.stderr.decode())
         self.assertIsNotNone(match, proc.stderr)
         self.assertIn(problem_fragment, match.group("problem"))
-        self.assertEqual(self.tmux_calls(), 0, "rejected input reached tmux")
+        self.assertEqual(self.other_calls(), [], "rejected input reached tmux")
         if secret is not None:
             self.assertNotIn(secret, proc.stderr.decode())
         return match
@@ -88,7 +103,7 @@ class FieldProtocolTests(AdapterCase):
                      fields(command="resize-pane -L 2; display-message ok", socket="/tmp/br s.sock")):
             proc = self.run_adapter(args)
             self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""), args)
-        self.assertEqual(self.tmux_calls(), 0)  # S1 installs nothing; P1.M2.T2 adds the bind-key calls
+        self.assertEqual(self.other_calls(), [])  # P1.M2.T1.S2/S3 install nothing; P1.M2.T2 adds the bind-key calls
 
     def test_valid_fields_are_set_verbatim(self):
         never = self.ws.path("never-created")
@@ -147,7 +162,7 @@ class FieldProtocolTests(AdapterCase):
         self.assert_rejected(["/tmp/br.sock", "kLeft", "tresize-repeat", "ctouch " + marker, "x"],
                              "field 1 has tag '/' (expected 's')")
         self.assertFalse(os.path.exists(marker))
-        self.assertEqual(self.tmux_calls(), 0)
+        self.assertEqual(self.other_calls(), [])  # the key-table probe only
 
 
 if __name__ == "__main__":

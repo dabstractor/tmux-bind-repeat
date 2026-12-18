@@ -16,8 +16,16 @@ bind-repeat ']'   swap-repeat   'swap-pane -D'
 
 The file is separate on purpose: tmux must know the alias **before it parses the file**. Declaring a key replaces its existing prefix binding, just like `bind`. In particular, `[` and `]` replace the usual copy/paste shortcuts. Pick your own keys.
 
+**Declaration rules.** Every `bind-repeat` line takes exactly three arguments. **KEY** is one tmux key such as `Left`, `M-Up`, `C-x`, `,` or a quoted `;`; whitespace, control characters and the `Any`, `None` and mouse/wheel pseudo-keys are refused, and tmux validates anything else. **TABLE** is a name of your own matching `[A-Za-z0-9_][A-Za-z0-9_-]*` (ASCII letters, digits, `_` and `-`, not starting with `-`). `root`, `prefix`, `copy-mode`, `copy-mode-vi`, `view-mode` and the server's current `key-table` are refused because a group must own its table; also avoid tables other plugins use. **COMMAND** is one nonblank tmux command string. It is installed, never executed when the file loads, and never echoed in diagnostics. A rejected declaration prints one `tmux-bind-repeat: …` line naming the key or table and skips only that declaration.
+
 - [Product requirements](PRD.md) — experience, proposed installation, examples, scope and acceptance criteria.
 - [Technical specification](SPEC.md) — expansion, quoting, reloads, compatibility and isolated tests.
 - [Implementation checklist](SPEC.md#standalone-implementation-checklist) — start in a clean checkout. All example keys, table names and commands are caller input, never plugin defaults or required fixtures.
 
 Optional: [Tubular](https://github.com/dabstractor/tubular-tmux) can style these tables. [tmux-soft-close](https://github.com/dabstractor/tmux-soft-close) is a separate project; **never** put a destructive operation in a repeat group by accident.
+
+## Troubleshooting
+
+| Symptom | First check |
+| --- | --- |
+| Bad declaration: a `tmux-bind-repeat: …` line names a key or table while the file loads | Check the declaration rules above: KEY is one tmux key; TABLE is a fresh name matching `[A-Za-z0-9_][A-Za-z0-9_-]*` and not `root`, `prefix`, `copy-mode`, `copy-mode-vi`, `view-mode` or the server's `key-table`; COMMAND is one nonblank string. Only that declaration is skipped; fix it and source the file again. |
