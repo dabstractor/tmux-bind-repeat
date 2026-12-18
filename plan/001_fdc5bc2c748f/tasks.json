@@ -586,7 +586,7 @@
               "type": "Task",
               "id": "P1.M4.T2",
               "title": "Registration, reload, errors and isolation (tests/test_registration.py)",
-              "status": "Ready",
+              "status": "Complete",
               "description": "SPEC fixtures 'Empty config', 'Invalid and adversarial arguments', 'Ownership and error paths', 'Hot path and portability'; BR1, BR7, BR8, BR9.",
               "subtasks": [
                 {
@@ -633,7 +633,7 @@
                   "type": "Subtask",
                   "id": "P1.M4.T2.S3",
                   "title": "Ownership/error paths, two servers, concurrency, hot-path trace",
-                  "status": "Ready",
+                  "status": "Complete",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M4.T2.S1"

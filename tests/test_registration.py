@@ -1786,5 +1786,303 @@ class InvalidInputTests(ProductCase):
         self.assertEqual(bindings(self.srv, "prefix", "M-Left"), default_m_left)
 
 
+# --- P1.M4.T2.S3: ownership/error paths, two servers, concurrency, hot-path trace (BR7/BR9) ----
+
+SPEC_DECLARATIONS = ("bind-repeat a alpha 'set-option -ag @trace A'",    # SPEC lines 22–24: the acceptance fixture
+                     "bind-repeat b alpha 'set-option -ag @trace B'",
+                     "bind-repeat d beta 'set-option -ag @trace D'")
+HOT_CONF = ("set -g initial-repeat-time %d" % brharness.REPEAT_MS,   # pins 600/600 for the burst (R5)
+            "set -g repeat-time %d" % brharness.REPEAT_MS)
+PREFIX = b"\x02"                       # C-b: the default prefix; the generated conf never changes it
+BURST = PREFIX + b"abbz" + PREFIX + b"dddy" + PREFIX + b"abz" + PREFIX + b"ddy" + PREFIX + b"a"   # 20 keys
+BURST_TRACE = "ABBDDDABDDA"            # entries A, members B/D; the nonmembers z/y fall through to the pane
+BURST_PANE = b"zyzy"
+DISPATCHER = "bind-key  -T prefix %s switch-client -T %s \\; send-keys -K \\; refresh-client\n"   # TWO spaces (R5)
+SHIM = ('#!/bin/sh\n# PATH shim: log every sh the server\'s job shell resolves through PATH, then be the real one\n'
+        'printf \'%s\\n\' "$*" >> "@@"\nexec /bin/sh "$@"\n')   # @@ -> the log path
+RACE_JOBS = 12                         # what the entry's write_alias comment was probed with (R3)
+UNRELATED_ALIAS = ("9", '"nav=select-window -t"')   # a user's own alias at a free slot (builtins hold 0..5, R1)
+NOTHING = ([], "", "", "")             # owned_summary() of a server without the plugin
+
+
+def processes_mentioning(*needles):
+    """[(pid, cmdline)] of every process whose NUL-separated cmdline contains any needle (bytes): the process trace
+    that needs no strace and no pgrep pattern (which would match its own caller)."""
+    found = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % entry, "rb") as handle:
+                cmdline = handle.read()
+        except OSError:                       # exited between listdir and read
+            continue
+        if any(needle in cmdline for needle in needles):
+            found.append((int(entry), cmdline))
+    return found
+
+
+def owned_summary(server):
+    """(bind-repeat entries, recorded slot, record value, readiness) — the whole ownership state; NOTHING without us."""
+    return (bind_repeat_aliases(server),
+            server.run("show-options", "-sv", "@_bind_repeat_slot", check=False).stdout.rstrip("\n"),
+            server.run("show-options", "-sv", "@_bind_repeat_alias", check=False).stdout.rstrip("\n"),
+            server.run("show-options", "-sv", READY, check=False).stdout.rstrip("\n"))
+
+
+def full_state(server):
+    """Everything unrelated that an action on ANOTHER server (or an uninstall) must leave byte for byte."""
+    return (server.snapshot("keys", "options", "aliases"), server.run("show-options", "-s").stdout,
+            server.run("show-hooks", "-g").stdout)
+
+
+def repeat_keys(server, name):
+    """Keys bound with -r in table NAME on `server`, sorted (ProductCase.members is pinned to self.srv)."""
+    return sorted(re.findall(r"bind-key -r -T %s (\S+)" % re.escape(name),
+                             server.run("list-keys", "-T", name, check=False).stdout))
+
+
+def without_line(text, line):
+    return text[:0].join(other for other in text.splitlines(True) if other != line)   # str or bytes
+
+
+def unbind_group(server, key, table):
+    """The SPEC snippet / README line 82: both unbind-key -q calls' exit statuses."""
+    return [server.run("unbind-key", "-q", "-T", table, key, check=False).returncode,
+            server.run("unbind-key", "-q", "-T", "prefix", key, check=False).returncode]
+
+
+def uninstall(server, slot, *, file_option=False):
+    """The README recipe: the owned array element, both record options and readiness are SERVER options (-su; -gu
+    leaves them, R1). The user's @bind-repeat-file is a global session option and a separate, optional step."""
+    calls = [("set-option", "-su", "command-alias[%s]" % slot), ("set-option", "-su", "@_bind_repeat_alias"),
+             ("set-option", "-su", "@_bind_repeat_slot"), ("set-option", "-su", READY)]
+    if file_option:
+        calls.append(("set-option", "-gu", FILE_OPTION))
+    return [server.run(*call, check=False).returncode for call in calls]
+
+
+def shim_lines(log):
+    """{'helper': [lines naming HELPER], 'other': [the rest]} of the PATH shim's log."""
+    with open(log, encoding="utf-8") as handle:
+        lines = handle.read().splitlines()
+    return {"helper": [line for line in lines if HELPER in line],
+            "other": [line for line in lines if HELPER not in line]}
+
+
+def line_count(path):
+    """Lines of a log that may not exist yet (0): race jobs create it as they exit, and wait_until evaluates its
+    predicate with no try/except."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return len(handle.read().splitlines())
+    except FileNotFoundError:
+        return 0
+
+
+class IsolationTraceTests(ProductCase):
+    """P1.M4.T2.S3: BR9 on the real product — two servers from one checkout are independent, simultaneous loads
+    collapse to one alias, the hot path spawns nothing, and the two removal texts work as published (research R1–R6)."""
+
+    def needles(self):
+        """The entry as tmux was given it, and the physical helper path the alias carries (adapter jobs)."""
+        return self.entry().encode(), os.path.realpath(os.path.join(self.checkout, HELPER)).encode()
+
+    def peer_server(self, command="sleep 60"):
+        """A second private server on another socket of the same workspace (mirrors ColdStartTests.second_server)."""
+        srv = brharness.Server(self.ws.path("peer.sock"), env=self.ws.env, root=self.ws.root)
+        self.addCleanup(srv.stop)
+        srv.start([], command)
+        return srv
+
+    def assert_owned(self, server, slot):
+        """Exactly one bind-repeat entry at `slot`, the record names the same slot and value, readiness is 1."""
+        entries, record_slot, record, ready = owned_summary(server)
+        self.assertEqual([index for index, _ in entries], [int(slot)])
+        self.assertEqual((record_slot, ready), (slot, "1"))
+        self.assertEqual(record, self.value())
+        self.assertEqual(server.run("show-options", "-sv", "command-alias[%s]" % slot).stdout.rstrip("\n"),
+                         self.value())
+
+    def race(self, jobs=RACE_JOBS):
+        """`jobs` entry points as background run-shell jobs from ONE command list — as simultaneous as reloads get.
+        Each job appends a line to a log when its entry exits: the deterministic completion signal (R3)."""
+        log = self.ws.path("race.log")
+        job = "%s; echo done >> %s" % (shlex.quote(self.entry()), shlex.quote(log))
+        argv = []
+        for _ in range(jobs):
+            argv += ["run-shell", "-b", job, "\\;"]
+        cp = self.srv.run(*argv[:-1], check=False)
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+        needles = self.needles()
+
+        def race_done():
+            return line_count(log) == jobs and not processes_mentioning(*needles)
+        brharness.wait_until(race_done, timeout=20)   # the log may not exist yet: wait_until has no try/except
+
+    # ---- test 1
+    def test_two_private_servers_from_one_checkout_register_and_uninstall_independently(self):
+        """BR9 'two servers': one checkout loaded on two private servers claims each server's own lowest free slot,
+        record and readiness; a readiness loss, the full uninstall and a reload on one server never touch the other."""
+        peer = self.peer_server()
+        path = self.fixture("\n".join(SPEC_DECLARATIONS) + "\n")
+        self.tpm_load(path)                                   # server 1: TPM-like, bare -> its own lowest free slot
+        slot = self.slot()                                    # measured 6 on 3.8a (builtins hold 0..5); never hardcoded
+        peer.run("set-option", "-s", "command-alias[%s]" % slot, UNRELATED_ALIAS[1])   # THAT slot is taken there
+        out = peer.load_entrypoint("explicit", self.checkout, declarations=path)       # server 2: explicit -> the next
+        self.assertEqual((out["stdout"], out["stderr"]), ("", ""))
+        self.assert_owned(self.srv, slot)
+        self.assert_owned(peer, str(int(slot) + 1))
+        for server in (self.srv, peer):
+            self.assertEqual((repeat_keys(server, "alpha"), repeat_keys(server, "beta")), (["a", "b"], ["d"]))
+        self.assertEqual(self.srv.snapshot("keys"), peer.snapshot("keys"))      # one keymap, two registrations
+        untouched = full_state(peer)
+        self.srv.run("set-option", "-s", "-u", READY)                           # readiness lost on server 1 only
+        self.assertEqual((self.ready(), peer.run("show-options", "-sv", READY).stdout.strip()), ("", "1"))
+        self.assertEqual(full_state(peer), untouched)
+        self.tpm_load(path)                                   # reload restores readiness 1; the slot stays
+        self.assert_owned(self.srv, slot)
+        self.assertEqual(uninstall(self.srv, slot), [0, 0, 0, 0])    # full uninstall on server 1
+        self.assertEqual(owned_summary(self.srv), NOTHING)
+        self.assertEqual(repeat_keys(self.srv, "alpha"), ["a", "b"])   # bindings are native: they survive
+        self.assertEqual(full_state(peer), untouched)               # server 2: byte for byte
+        self.tpm_load(path)                                   # reinstall from scratch on server 1
+        self.assert_owned(self.srv, slot)
+        self.assertEqual(full_state(peer), untouched)
+
+    # ---- test 2
+    def test_simultaneous_loads_on_one_server_leave_one_alias_one_slot_and_readiness(self):
+        """SPEC 'simultaneous reload' / G9: 12 racing entry points on one bare server leave one entry at one slot,
+        the record and readiness 1, with no refusal; with a declarations file the end state is the same plus the
+        members (individual jobs may be refused by the recursion guard there — by design, R3)."""
+        self.race()                                           # alias only: nothing may be refused
+        slot = self.slot()
+        self.assert_owned(self.srv, slot)
+        self.assertEqual(len(bind_repeat_aliases(self.srv)), 1)
+        self.assert_silent()
+        path = self.fixture("\n".join(SPEC_DECLARATIONS) + "\n")
+        self.srv.run("set-option", "-g", FILE_OPTION, path)
+        self.race()                                           # with the file: same end state
+        self.assert_owned(self.srv, slot)
+        self.assertEqual((repeat_keys(self.srv, "alpha"), repeat_keys(self.srv, "beta")), (["a", "b"], ["d"]))
+
+    # ---- test 3
+    def test_the_hot_path_runs_no_plugin_process_during_a_twenty_key_burst(self):
+        """BR9 / SPEC 'Hot path': with a PATH shim logging every sh the server spawns, setup costs one helper per
+        declaration (3) and a 20-key burst of prefix, members and nonmembers costs ZERO — traced by the shim log and
+        by /proc — while @trace and the pane prove native delivery and native expiry (R4, R5)."""
+        shim = self.ws.path("shim")
+        os.mkdir(shim)
+        log = self.ws.path("shim.log")
+        with open(os.path.join(shim, "sh"), "w", encoding="utf-8") as handle:
+            handle.write(SHIM.replace("@@", log))
+        os.chmod(os.path.join(shim, "sh"), 0o755)
+        srv = brharness.Server(self.ws.path("hot.sock"), env=dict(self.ws.env, PATH="%s:/usr/bin:/bin" % shim),
+                               root=self.ws.root)
+        self.addCleanup(srv.stop)
+        srv.start_recorder(HOT_CONF)                          # pane: stty raw -echo; cat >> pane.bin
+        path = self.fixture("\n".join(SPEC_DECLARATIONS) + "\n")
+        out = srv.load_entrypoint("explicit", self.checkout, declarations=path)
+        self.assertEqual((out["stdout"], out["stderr"]), ("", ""))
+        client = brharness.PtyClient(srv).attach()
+        self.addCleanup(client.close)
+        needles = self.needles()
+        brharness.wait_until(lambda: not processes_mentioning(*needles))   # setup is synchronous: nothing of ours left
+        setup = shim_lines(log)
+        self.assertEqual(len(setup["helper"]), 3)                  # one bounded helper per declaration is acceptable
+        for line in setup["helper"]:
+            self.assertIn(os.path.realpath(os.path.join(self.checkout, HELPER)), line)
+        slot = srv.run("show-options", "-sv", "@_bind_repeat_slot").stdout.strip()
+        pid = srv.run("display-message", "-p", "#{pid}").stdout.strip()
+        srv.clear_pane_bytes()
+        client.send(BURST)                                    # 20 keys in one write: well inside 600 ms
+        brharness.wait_until(lambda: srv.trace() == BURST_TRACE)
+        client.wait_table("root")                             # native expiry ends the burst; no plugin timer
+        self.assertEqual(srv.pane_bytes(), BURST_PANE)             # each nonmember delivered once
+        self.assertEqual(shim_lines(log), setup)                   # zero sh invocations in 20 keypresses
+        self.assertEqual(processes_mentioning(*needles), [])       # zero workers
+        self.assertEqual(srv.run("display-message", "-p", "#{pid}").stdout.strip(), pid)   # the same server
+        self.assertEqual(owned_summary(srv)[1:], (slot, self.value(), "1"))
+
+    # ---- test 4
+    def test_the_removal_snippet_unbinds_exactly_the_two_bindings_and_is_idempotent(self):
+        """SPEC 'Reload and removal' / README line 82: `unbind-key -q -T TABLE KEY; unbind-key -q -T prefix KEY`
+        removes only the member and its dispatcher, leaves alias, record and readiness, is silent when repeated, and
+        the still-registered alias rebinds on the next source-file; the last member takes the table with it (R2)."""
+        path = self.fixture("\n".join(SPEC_DECLARATIONS) + "\n")
+        fresh = self.srv.snapshot("keys")
+        native_d = [line for line in fresh.splitlines(True)       # prefix d is bound natively (detach-client):
+                    if re.match(rb"bind-key + -T prefix +d +detach-client", line)]   # the 'd' dispatcher replaces it
+        self.assertEqual(len(native_d), 1)
+        self.tpm_load(path)
+        installed = self.srv.snapshot("keys")
+        owned = owned_summary(self.srv)
+        self.assertEqual(self.srv.run("list-keys", "-T", "prefix", "a").stdout, DISPATCHER % ("a", "alpha"))
+        prefix_installed = self.srv.run("list-keys", "-T", "prefix").stdout
+        padded = [line for line in prefix_installed.splitlines(True)       # the full listing pads to the table
+                  if re.match(r"bind-key + -T prefix a +switch-client -T alpha ", line)]
+        self.assertEqual(len(padded), 1)
+        self.assertEqual(unbind_group(self.srv, "a", "alpha"), [0, 0])
+        self.assertEqual(self.srv.run("list-keys", "-T", "alpha").stdout,
+                         "bind-key -r -T alpha b set-option -ag @trace B\n")
+        cp = self.srv.run("list-keys", "-T", "prefix", "a", check=False)   # the error text is on STDERR (3.8a, R2)
+        self.assertEqual((cp.returncode, cp.stdout, cp.stderr), (1, "", "unknown key: a\n"))
+        self.assertEqual(self.srv.run("list-keys", "-T", "prefix").stdout, without_line(prefix_installed, padded[0]))
+        self.assertEqual(owned_summary(self.srv), owned)                 # alias and metadata stay
+        after = self.srv.snapshot("keys")
+        self.assertEqual(unbind_group(self.srv, "a", "alpha"), [0, 0])   # -q: a second run is silent
+        self.assertEqual(self.srv.snapshot("keys"), after)
+        self.assertEqual(unbind_group(self.srv, "b", "alpha"), [0, 0])   # the last member takes the table
+        cp = self.srv.run("list-keys", "-T", "alpha", check=False)
+        self.assertEqual((cp.returncode, cp.stdout, cp.stderr), (1, "", "table alpha doesn't exist\n"))
+        self.assertEqual(unbind_group(self.srv, "d", "beta"), [0, 0])    # the other group likewise
+        cp = self.srv.run("list-keys", "-T", "beta", check=False)
+        self.assertEqual((cp.returncode, cp.stdout, cp.stderr), (1, "", "table beta doesn't exist\n"))
+        self.assertEqual(unbind_group(self.srv, "a", "alpha"), [0, 0])   # already gone: still silent
+        self.assertEqual(self.srv.snapshot("keys"), without_line(fresh, native_d[0]))
+        # back to the pre-install keymap, except prefix d: the dispatcher replaced the native detach-client
+        # binding there and unbinding cannot restore it — the user rebinds it (README: "restore your previous
+        # prefix binding, if any"); every other line, root d included, is byte-identical.
+        self.assertEqual(owned_summary(self.srv), owned)                # … with only alias/metadata left
+        cp = self.srv.run("unbind-key", "-T", "alpha", "a", check=False)   # without -q, on a GONE table: rc 1 (R2)
+        self.assertEqual((cp.returncode, cp.stdout, cp.stderr), (1, "", "table alpha doesn't exist\n"))   # why -q
+        self.srv.run("source-file", path)                             # the alias still registers
+        self.assertEqual(self.srv.snapshot("keys"), installed)
+
+    # ---- test 5
+    def test_the_uninstall_recipe_removes_alias_record_and_readiness_only_and_is_idempotent(self):
+        """SPEC 'plus owned metadata' / P1.M5.T3.S1: set-option -su 'command-alias[N]' and -su on the three record
+        options (SERVER options — -gu leaves them, R1) remove exactly the plugin's footprint; the user's alias,
+        bindings and hooks are byte-identical; a second run is all zeros; bind-repeat is then an unknown command and
+        a reload re-registers from scratch (lowest free slot, readiness 1)."""
+        path = self.fixture("\n".join(SPEC_DECLARATIONS) + "\n")
+        self.srv.run("set-option", "-s", "command-alias[%s]" % UNRELATED_ALIAS[0], UNRELATED_ALIAS[1])
+        hooks = self.srv.run("show-hooks", "-g").stdout
+        self.tpm_load(path)
+        slot = self.slot()
+        self.assertNotEqual(slot, UNRELATED_ALIAS[0])
+        installed = self.srv.snapshot("keys")
+        self.assertEqual(uninstall(self.srv, slot, file_option=True), [0, 0, 0, 0, 0])
+        self.assertEqual(owned_summary(self.srv), NOTHING)
+        cp = self.srv.run("show-options", "-sv", "command-alias[%s]" % slot, check=False)
+        self.assertEqual((cp.returncode, cp.stdout.strip()), (0, ""))   # a removed element reads back empty (rc 0)
+        self.assertEqual(self.read("command-alias[%s]" % UNRELATED_ALIAS[0]), UNRELATED_ALIAS[1])   # the user's alias
+        server_options = self.srv.run("show-options", "-s").stdout
+        for name in ("@_bind_repeat_alias", "@_bind_repeat_slot", READY):
+            self.assertNotRegex(server_options, r"(?m)^%s " % re.escape(name))
+        cp = self.srv.run("show-options", "-gv", FILE_OPTION, check=False)
+        self.assertEqual((cp.returncode, cp.stdout.strip()), (1, ""))   # our line unset: tmux refuses the read
+        self.assertEqual(self.srv.snapshot("keys"), installed)         # native bindings survive (SPEC line 107)
+        self.assertEqual(self.srv.run("show-hooks", "-g").stdout, hooks)
+        self.assertEqual(uninstall(self.srv, slot, file_option=True), [0, 0, 0, 0, 0])   # idempotent
+        cp = self.srv.run("source-file", path, check=False)             # the alias is really gone
+        self.assertEqual(cp.returncode, 1)
+        self.assertIn("unknown command: bind-repeat", cp.stdout + cp.stderr)
+        self.tpm_load(None)                                             # reinstall: lowest free slot, fresh record
+        self.assertEqual(self.slot(), slot)                             # the same lowest free slot as before
+        self.assert_owned(self.srv, slot)
+        self.assertEqual(self.srv.snapshot("keys"), installed)
+
+
 if __name__ == "__main__":
     unittest.main()
