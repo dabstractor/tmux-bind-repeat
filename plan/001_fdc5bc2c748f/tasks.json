@@ -137,7 +137,7 @@
           "type": "Milestone",
           "id": "P1.M2",
           "title": "Config-time adapter (scripts/bind-repeat.sh)",
-          "status": "Planned",
+          "status": "Ready",
           "description": "Validate the five tagged alias fields and install the two native bindings with precise diagnostics; BR1, BR2, BR7, BR8.",
           "tasks": [
             {
@@ -202,7 +202,7 @@
               "type": "Task",
               "id": "P1.M2.T2",
               "title": "Install the two native bindings",
-              "status": "Planned",
+              "status": "Ready",
               "description": "SPEC 'The two bindings': group member first, prefix dispatcher second; BR2, BR5, BR7.",
               "subtasks": [
                 {
@@ -226,7 +226,7 @@
                   "type": "Subtask",
                   "id": "P1.M2.T2.S2",
                   "title": "Prefix dispatcher with escaped separators and partial-failure reporting",
-                  "status": "Ready",
+                  "status": "Complete",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M2.T2.S1"
@@ -245,7 +245,7 @@
                   "type": "Subtask",
                   "id": "P1.M2.T2.S3",
                   "title": "Reload, replacement and collision semantics",
-                  "status": "Planned",
+                  "status": "Ready",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M2.T2.S2",
@@ -284,7 +284,7 @@
                   "type": "Subtask",
                   "id": "P1.M3.T1.S1",
                   "title": "Resolve plugin directory and invoking socket; fail closed",
-                  "status": "Planned",
+                  "status": "Researching",
                   "story_points": 1,
                   "dependencies": [],
                   "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: plan/001_fdc5bc2c748f/architecture/system_context.md §5: run-shell exports TMUX=<socket>,<pid>,<n> and TPM executes bind_repeat.tmux with output discarded inside such a job. SPEC step 1: resolve the plugin directory from the executable (not PWD/HOME/TPM default); use the invoking server's socket with explicit 'tmux -N -S \"$socket\"'; never retry against a default server.\n2. INPUT: None (new file bind_repeat.tmux).\n3. LOGIC: Write failing tests in tests/test_registration.py (private server from P1.M1.T1): emulate TPM with run-shell '<checkout>/bind_repeat.tmux' where the checkout is copied to a path WITH spaces. The script (#!/bin/sh) computes PLUGIN_DIR from $0 (CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd -P) and SOCKET=${TMUX%%,*}; if $TMUX is unset/empty or lacks the comma triple -> 'tmux-bind-repeat: no tmux server context (TMUX is unset); load this file with TPM or run-shell' on stderr, exit 1, BEFORE any tmux call (PATH-shim proves zero calls). Define t() { \"$TMUX_BIN\" -N -S \"$SOCKET\" \"$@\"; } for every later step. Test direct execution with env -u TMUX. Then add the README note that bind_repeat.tmux is loaded by TPM or run-shell (not source-file) and why.\n4. OUTPUT: PLUGIN_DIR, SOCKET and t() in bind_repeat.tmux for P1.M3.T1.S2 onward.\n5. DOCS: [Mode A] README.md install section: state the loader must be TPM or run-shell (needs $TMUX), never source-file.",

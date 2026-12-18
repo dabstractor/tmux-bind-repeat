@@ -65,7 +65,9 @@ class MemberBindingTests(AdapterCase):
     def test_accepted_declaration_installs_the_member_then_proves_it(self):
         proc = self.run_adapter(fields())
         self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
-        self.assertEqual(self.tmux_argv(), [PROBE_ARGV, BIND_ARGV, LIST_ARGV])
+        calls = self.tmux_argv()
+        self.assertEqual(calls[:3], [PROBE_ARGV, BIND_ARGV, LIST_ARGV])   # then P1.M2.T2.S2's dispatcher pair
+        self.assertEqual([argv[3] for argv in calls[3:]], ["bind-key", "list-keys"])
 
     def test_command_is_one_argv_element_and_is_never_split(self):
         for command in ("resize-pane -L 2; display-message ok", "run-shell 'echo hi'", "resize-pane -D;",
@@ -74,19 +76,19 @@ class MemberBindingTests(AdapterCase):
             proc = self.run_adapter(fields(command=command))
             self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""), command)
             calls = self.tmux_argv()[before:]
-            self.assertEqual((len(calls), len(calls[1])), (3, 10), command)   # bind-key argv: -N -S sock bind-key -r -T T -- K C
+            self.assertEqual((len(calls), len(calls[1])), (5, 10), command)  # probe, member pair, dispatcher pair; bind-key argv: -N -S sock bind-key -r -T T -- K C
             self.assertEqual(calls[1][9], command, command)                  # the whole string as ONE element
             self.assertEqual(calls[2], LIST_ARGV, command)
         before = len(self.tmux_argv())
         self.assertEqual(self.run_adapter(fields(socket="/tmp/br s.sock")).returncode, 0)
-        self.assertEqual([argv[2] for argv in self.tmux_argv()[before:]], ["/tmp/br s.sock"] * 3)   # alias socket
+        self.assertEqual([argv[2] for argv in self.tmux_argv()[before:]], ["/tmp/br s.sock"] * 5)   # alias socket
 
     def test_key_arg_forms_reach_both_calls_after_the_separator(self):
         for key, key_arg in ((";", "\\;"), ("-", "-"), ("C-x", "C-x"), ("M-Up", "M-Up"), (",", ",")):
             before = len(self.tmux_argv())
             proc = self.run_adapter(fields(key=key))
             self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""), key)
-            probe, bind, proof = self.tmux_argv()[before:]
+            probe, bind, proof = self.tmux_argv()[before:][:3]   # the member pair; the dispatcher pair is pinned by test_dispatcher
             self.assertEqual(bind[4:], ["-r", "-T", "resize-repeat", "--", key_arg, "resize-pane -L 2"], key)
             self.assertEqual(proof[3:], ["list-keys", "-1", "-T", "resize-repeat", "--", key_arg], key)
 

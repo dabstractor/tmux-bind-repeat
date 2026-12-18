@@ -29,3 +29,4 @@ Optional: [Tubular](https://github.com/dabstractor/tubular-tmux) can style these
 | Symptom | First check |
 | --- | --- |
 | Bad declaration: a `tmux-bind-repeat: …` line names a key or table while the file loads | Check the declaration rules above: KEY is one tmux key; TABLE is a fresh name matching `[A-Za-z0-9_][A-Za-z0-9_-]*` and not `root`, `prefix`, `copy-mode`, `copy-mode-vi`, `view-mode` or the server's `key-table`; COMMAND is one nonblank string. Only that declaration is skipped; fix it and source the file again. |
+| Prefix does the old thing | Another configuration bound the same key later (a later bind wins, as in tmux itself). Inspect both entries: `tmux list-keys -T prefix <KEY>` must show `switch-client -T <TABLE> \; send-keys -K \; refresh-client` and `tmux list-keys -T <TABLE> <KEY>` the command. Fix or reorder the other configuration, then source the declarations file again; the rebind replaces the entry. |

@@ -119,4 +119,20 @@ bind_member() {
 }
 
 bind_member
-# P1.M2.T2.S2: the prefix dispatcher goes here (bind-key -T prefix -- "$KEY_ARG" switch-client -T "$TABLE" \; send-keys -K \; refresh-client).
+# P1.M2.T2.S2: the prefix dispatcher (the non-repeatable entry point). P1.M2.T2.S3: reload semantics go here.
+bind_dispatcher() {
+    # bind_dispatcher -> installs prefix[KEY] -> switch-client -T TABLE ; send-keys -K ; refresh-client and proves it
+    # is listed. Reached only after bind_member succeeded, so TABLE[KEY] exists. The two separators are the argv
+    # element '\;' (a bare ';' is a command separator at the tmux CLI boundary and would run the rest at once).
+    # Never -r, no copy of COMMAND, no send-keys to the pane, no timer. On failure the group binding stays installed:
+    # report it and give the exact unbind — never unbind here.
+    TMUX_ERR=$(tmux -N -S "$SOCKET" bind-key -T prefix -- "$KEY_ARG" switch-client -T "$TABLE" '\;' send-keys -K '\;' refresh-client 2>&1) || \
+        die "group binding for KEY '$KEY' installed in TABLE '$TABLE'; prefix dispatcher failed (tmux exit $?): ${TMUX_ERR:-tmux printed no message}" \
+            "undo it with: tmux unbind-key -q -T '$TABLE' '$KEY'; then fix the cause and run the declaration again; see the README troubleshooting table"
+    TMUX_LINE=$(tmux -N -S "$SOCKET" list-keys -1 -T prefix -- "$KEY_ARG" 2>&1) || \
+        die "group binding for KEY '$KEY' installed in TABLE '$TABLE'; prefix dispatcher not confirmed (tmux exit $?): ${TMUX_LINE:-tmux printed no message}" \
+            "inspect: tmux list-keys -T prefix '$KEY' and tmux list-keys -T '$TABLE' '$KEY'; undo it with: tmux unbind-key -q -T '$TABLE' '$KEY'; see the README troubleshooting table"
+}
+
+bind_dispatcher
+# P1.M2.T2.S3: reload, replacement and collision semantics go here (the pair above is complete; re-binding replaces).

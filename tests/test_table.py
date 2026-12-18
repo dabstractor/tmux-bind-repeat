@@ -64,7 +64,7 @@ class TableValidationTests(AdapterCase):
             self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""), table)
             calls = self.tmux_argv()[before:]   # the key-table read, then the P1.M2.T2.S1 install pair
             self.assertEqual(calls[0], PROBE_ARGV, table)
-            self.assertEqual([argv[3] for argv in calls], ["show-options", "bind-key", "list-keys"], table)
+            self.assertEqual([argv[3] for argv in calls], ["show-options", "bind-key", "list-keys", "bind-key", "list-keys"], table)   # the P1.M2.T2 pair, each half proven
             self.assertEqual(self.read_back(table), [table, "Left", "resize-pane -L 2", ""], table)
         self.assertEqual(self.run_adapter(fields(table="alpha", socket="/tmp/br s.sock")).returncode, 0)
         probes = [argv for argv in self.tmux_argv() if argv[3] == "show-options"]   # the last declaration's probe
