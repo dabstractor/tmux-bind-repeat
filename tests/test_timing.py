@@ -198,16 +198,17 @@ class TimingCase(test_input.ProductCase):
         return self.srv.run("display-message", "-p", "#{version}").stdout.strip()
 
     def assert_windows(self, record, initial_ms, repeat_ms, rig_name):
-        """BR4: every measured window lands in [interval, interval + MARGIN_S], interval = the native rule; the
-        no-window entry_to_root is printed, never judged."""
+        """BR4: every measured window lands in [interval - TIMER_JITTER_S, interval + MARGIN_S], interval
+        = the native rule; the no-window entry_to_root is printed, never judged."""
         for label, elapsed in sorted(record.timings.items()):
             if label == "entry_to_root":
                 continue
             expected_ms = test_control.native_window_ms(initial_ms, repeat_ms, same_key=label == "same_key")
-            low = expected_ms / 1000.0
-            self.assertTrue(low <= elapsed <= low + test_control.MARGIN_S,
+            low = expected_ms / 1000.0 - test_control.TIMER_JITTER_S
+            self.assertTrue(low <= elapsed <= low + test_control.TIMER_JITTER_S + test_control.MARGIN_S,
                             "%s %s window %.3fs outside [%.3f, %.3f] (tmux %s)"
-                            % (rig_name, label, elapsed, low, low + test_control.MARGIN_S, self.version()))
+                            % (rig_name, label, elapsed, low,
+                               low + test_control.TIMER_JITTER_S + test_control.MARGIN_S, self.version()))
 
     def assert_options_untouched(self, km):
         """BR4 'never change those options': the product left both intervals as the fixture pinned them."""

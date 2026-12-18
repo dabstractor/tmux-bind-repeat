@@ -325,6 +325,9 @@ class FailNotSkipTests(unittest.TestCase):
     def test_missing_tmux_binary_is_a_runtime_error_at_import(self):
         try:
             with mock.patch.dict(os.environ):
+                # Both hooks cleared: BR_TMUX (the matrix knob) wins over BRHARNESS_TMUX,
+                # so either one alone would still provide a binary and refuse to raise.
+                os.environ.pop("BR_TMUX", None)
                 os.environ.pop("BRHARNESS_TMUX", None)
                 with mock.patch("brharness.shutil.which", return_value=None):
                     with self.assertRaises(RuntimeError):
@@ -332,6 +335,89 @@ class FailNotSkipTests(unittest.TestCase):
         finally:
             importlib.reload(brharness)
         self.assertTrue(os.path.isabs(brharness.TMUX_BIN))
+
+    @staticmethod
+    def _write_stub_tmux(ws, *parts):
+        """An executable stub tmux inside the workspace (the directory name has a space)."""
+        stub = ws.path(*parts)
+        os.makedirs(os.path.dirname(stub), exist_ok=True)
+        with open(stub, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\necho tmux 3.8a\n")
+        os.chmod(stub, 0o755)
+        return stub
+
+    @staticmethod
+    def _set_env(**values):
+        saved = {k: os.environ.get(k) for k in ("BR_TMUX", "BRHARNESS_TMUX")}
+        for key in ("BR_TMUX", "BRHARNESS_TMUX"):
+            os.environ.pop(key, None)
+        for key, value in values.items():
+            os.environ[key] = value
+        return saved
+
+    @staticmethod
+    def _restore_env(saved):
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def test_br_tmux_puts_a_binary_outside_the_workspace_path_first_on_path(self):
+        ws = brharness.Workspace()
+        try:
+            stub = self._write_stub_tmux(ws, "bin dir", "tmux")
+            saved = self._set_env(BR_TMUX=stub)
+            try:
+                importlib.reload(brharness)
+                self.assertEqual(brharness.TMUX_BIN, stub)
+                with brharness.Workspace() as w:
+                    self.assertEqual(
+                        w.env["PATH"], os.path.dirname(stub) + ":/usr/bin:/bin"
+                    )
+            finally:
+                self._restore_env(saved)
+        finally:
+            ws.close()
+            importlib.reload(brharness)
+        self.assertEqual(brharness.workspace_path(), "/usr/bin:/bin")
+
+    def test_br_tmux_wins_over_brharness_tmux_and_both_fall_back_to_path(self):
+        ws = brharness.Workspace()
+        try:
+            first = self._write_stub_tmux(ws, "first dir", "tmux")
+            second = self._write_stub_tmux(ws, "second dir", "tmux")
+            saved = self._set_env(BR_TMUX=first, BRHARNESS_TMUX=second)
+            try:
+                importlib.reload(brharness)
+                self.assertEqual(brharness.TMUX_BIN, first)  # BR_TMUX wins
+                self.assertEqual(
+                    brharness.workspace_path(),
+                    os.path.dirname(first) + ":/usr/bin:/bin",
+                )
+            finally:
+                self._restore_env(saved)
+            importlib.reload(brharness)  # both popped: PATH fallback
+            self.assertTrue(os.path.isabs(brharness.TMUX_BIN))
+            self.assertTrue(os.access(brharness.TMUX_BIN, os.X_OK))
+            self.assertEqual(brharness.TMUX_BIN, os.path.abspath(shutil.which("tmux")))
+            self.assertEqual(brharness.workspace_path(), "/usr/bin:/bin")
+            with brharness.Workspace() as w:
+                self.assertEqual(w.env["PATH"], "/usr/bin:/bin")
+        finally:
+            ws.close()
+            importlib.reload(brharness)
+
+    def test_workspace_path_override_still_wins(self):
+        if "PATH" in brharness.OVERRIDABLE:
+            w = brharness.Workspace(PATH="/x")
+            try:
+                self.assertEqual(w.env["PATH"], "/x")
+            finally:
+                w.close()
+        else:
+            with self.assertRaises(brharness.HarnessError):
+                brharness.Workspace(PATH="/x")
 
     def test_no_skip_directives_in_harness_or_test_module(self):
         base = os.path.dirname(os.path.abspath(__file__))

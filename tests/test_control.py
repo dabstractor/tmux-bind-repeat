@@ -52,6 +52,9 @@ def bind_control_pairs(srv, km):
 # only (BR4: the test never runs set-option; the two options are never touched anywhere else).
 INTERVAL_CASES = ((600, 600), (0, 600), (600, 0), (0, 0), (150, 600), (600, 150))
 MARGIN_S = 0.30  # upper slack on every measured window (observed overshoot < 0.02 s on 3.8a)
+TIMER_JITTER_S = 0.01  # lower-bound slack: the server's event loop fires ms-truncated timers up to
+# ~4 ms early (0.5996 s and 0.596 s measured for a 600 ms window on 3.8a, matrix pre-check and
+# research/notes.md §2); a genuinely missing window is hundreds of ms short, never 10 ms
 
 
 def native_window_ms(initial_ms, repeat_ms, same_key=False) -> int:
@@ -143,13 +146,14 @@ class ControlCase(unittest.TestCase):
         return time.monotonic() - started
 
     def assert_window(self, elapsed, expected_ms, label):
-        """BR4 windows: expected_ms <= elapsed <= expected_ms + MARGIN_S (never a sleep; the poll ends
-        with the native timer)."""
-        low = expected_ms / 1000.0
+        """BR4 windows: expected_ms - TIMER_JITTER_S <= elapsed <= expected_ms + MARGIN_S (never a
+        sleep; the poll ends with the native timer; the lower bound carries the ms-truncation
+        epsilon — see TIMER_JITTER_S)."""
+        low = expected_ms / 1000.0 - TIMER_JITTER_S
         self.assertTrue(
-            low <= elapsed <= low + MARGIN_S,
+            low <= elapsed <= low + TIMER_JITTER_S + MARGIN_S,
             "%s window %.3fs outside [%.3f, %.3f] (tmux %s)"
-            % (label, elapsed, low, low + MARGIN_S, self.version()),
+            % (label, elapsed, low, low + TIMER_JITTER_S + MARGIN_S, self.version()),
         )
 
 

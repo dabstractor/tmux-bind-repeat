@@ -20,7 +20,7 @@ The file is separate on purpose: tmux must know the alias **before it parses the
 
 **Declarations file (optional).** `set -g @bind-repeat-file "$HOME/.config/tmux/repeat-keys.conf"` names one tmux configuration file that the plugin sources in its own parse right after the alias is registered, so TPM can stay the last line of `tmux.conf`. Use an absolute path, after tmux expands `$HOME`; the option is read once per load and is never glob-expanded or split into a list. Unset or empty registers only the alias and you `source-file` the declarations yourself. A value that is not an absolute path or contains `*`, `?` or `[` is refused as `tmux-bind-repeat: @bind-repeat-file must be an absolute path without glob characters: <value>`; one that names no readable file as `tmux-bind-repeat: @bind-repeat-file is not a readable file: <path>` with a remedy. Nothing is sourced in either case, and the registered alias stays usable: `@bind-repeat-ready` stays `1`.
 
-**Supported tmux.** tmux 3.8 or newer on Unix with `/bin/sh` — the first release whose `send-keys -K` dispatch the two-binding expansion relies on. The entry point refuses anything older before touching a binding, on stderr and in the message line: `tmux-bind-repeat: tmux 3.4 is not supported (need >= 3.8)`. It then asks the server — without a client, a key or any change — for what the alias needs: `command-alias` as an array option, the `#{q:}` shell escape and `run-shell` arguments with `-E`. Which versions passed the release matrix is listed in the matrix table, completed at release; the test suite itself develops against tmux 3.8a.
+**Supported tmux.** tmux 3.8 or newer on Unix with `/bin/sh` — the first release whose `send-keys -K` dispatch the two-binding expansion relies on. The entry point refuses anything older before touching a binding, on stderr and in the message line: `tmux-bind-repeat: tmux 3.4 is not supported (need >= 3.8)`. It then asks the server — without a client, a key or any change — for what the alias needs: `command-alias` as an array option, the `#{q:}` shell escape and `run-shell` arguments with `-E`. Which versions passed the release matrix is listed under [Supported tmux / OS](#supported-tmux--os); the test suite itself develops against tmux 3.8a.
 
 **Declaration rules.** Every `bind-repeat` line takes exactly three arguments. **KEY** is one tmux key such as `Left`, `M-Up`, `C-x`, `,` or a quoted `;`; whitespace, control characters and the `Any`, `None` and mouse/wheel pseudo-keys are refused, and tmux validates anything else. **TABLE** is a name of your own matching `[A-Za-z0-9_][A-Za-z0-9_-]*` (ASCII letters, digits, `_` and `-`, not starting with `-`). `root`, `prefix`, `copy-mode`, `copy-mode-vi`, `view-mode` and the server's current `key-table` are refused because a group must own its table; also avoid tables other plugins use. **COMMAND** is one nonblank tmux command string. It is installed, never executed when the file loads, and never echoed in diagnostics. A rejected declaration prints one `tmux-bind-repeat: …` line naming the key or table and skips only that declaration.
 
@@ -45,6 +45,18 @@ set -g @tubular_resize_color '#ffa066'
 ```
 
 [tmux-soft-close](https://github.com/dabstractor/tmux-soft-close) is a separate project; **never** put a destructive operation in a repeat group by accident.
+
+## Supported tmux / OS
+
+Verified, not inferred: each version below ran the full release suite (`python3 -B -m unittest discover -s tests -p 'test_*.py' -v`)
+against that tmux binary, from a fresh copy of this repository at a path containing a space, on the OS shown.
+
+| tmux | OS (`uname -srm`) | Suite | Date | Notes |
+| --- | --- | --- | --- | --- |
+| 3.8a | Linux 7.3.9-arch1-1 x86_64 | OK — 263 tests, 0 skipped | 2026-12-18 | reference version: timings in this README were measured on it |
+
+Tested and rejected: tmux 3.8 (FAILED — 56 failures, 7 errors), 3.7c (FAILED — 88 failures, 32 errors), 3.6b (FAILED — 88 failures, 34 errors) and 3.6a (FAILED — 88 failures, 34 errors).
+tmux **3.7 and older are unsupported** even if `list-keys` shows the bindings: the `send-keys -K` dispatch the two-binding expansion relies on changed in 3.8 ([tmux issue 3476](https://github.com/tmux/tmux/issues/3476)), and the entry point refuses those versions before touching a binding. Only the versions in the table have passed; newer versions are untested until they are added here.
 
 ## Installation
 

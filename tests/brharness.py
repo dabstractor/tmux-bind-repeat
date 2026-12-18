@@ -23,11 +23,14 @@ helpers (``start_recorder``/``pane_bytes``/``clear_pane_bytes``) capture the raw
 pane receives through ``stty raw -echo; cat >> pane.bin``. Every observation is a bounded
 monotonic-deadline wait, never a fixed sleep.
 
-Environment hook: BRHARNESS_TMUX may be set to the absolute path of a tmux
-binary to test against; otherwise tmux is discovered via PATH at import. When
-no usable tmux binary can be found, importing this module raises RuntimeError
-so the whole suite fails loudly at load time — a missing binary must be a
-clear failure for the full suite, never a per-test opt-out.
+Environment hook: BR_TMUX (preferred; used by tests/run_matrix.py) or
+BRHARNESS_TMUX may be set to the absolute path of a tmux binary to test
+against; otherwise tmux is discovered via PATH at import. The selected
+binary's directory is put first on every workspace PATH so the product's own
+`tmux` lookups and run-shell children see the same version. When no usable
+tmux binary can be found, importing this module raises RuntimeError so the
+whole suite fails loudly at load time — a missing binary must be a clear
+failure for the full suite, never a per-test opt-out.
 
 Fixtures complete the harness: ``Workspace.write_declarations``/``Workspace.checkout`` write the declarations file and a spaced-path repository checkout, ``Keymap``/``Fixture`` hold the synthetic keymaps, ``Server.snapshot`` captures byte-comparable keymap state, and ``Server.load_entrypoint`` runs a checkout entry point through either README recipe (a workspace TPM mimic, or run-shell plus a separate ``source-file``); stubs live only inside workspaces, never at the repository root.
 """
@@ -68,17 +71,31 @@ FORBIDDEN_ENV = ("TMUX", "TMUX_PANE", "TMUX_TMPDIR")
 
 
 def _find_tmux():
-    explicit = os.environ.get("BRHARNESS_TMUX")
+    explicit = os.environ.get("BR_TMUX") or os.environ.get("BRHARNESS_TMUX")
     found = explicit or shutil.which("tmux")
     if not found or not os.access(found, os.X_OK) or not os.path.isfile(found):
         raise RuntimeError(
             "brharness: tmux binary not found; the suite fails (never skips). "
-            "Set BRHARNESS_TMUX or PATH."
+            "Set BR_TMUX or PATH."
         )
     return os.path.abspath(found)
 
 
 TMUX_BIN = _find_tmux()
+
+BASE_PATH = "/usr/bin:/bin"  # the whitelist PATH every workspace used before BR_TMUX existed
+
+
+def workspace_path(tmux_bin=None):
+    """PATH for child processes: the selected tmux's directory goes first unless
+    /usr/bin:/bin already resolves to it (default host: unchanged, /usr/bin:/bin).
+    The product resolves `tmux` on PATH at call time, so an out-of-/usr/bin binary
+    selected via BR_TMUX must also lead PATH or servers and clients would differ."""
+    tmux_bin = tmux_bin or TMUX_BIN
+    on_path = shutil.which("tmux", path=BASE_PATH)
+    if on_path and os.path.samefile(on_path, tmux_bin):
+        return BASE_PATH
+    return os.path.dirname(tmux_bin) + ":" + BASE_PATH
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -102,7 +119,7 @@ class Workspace:
             os.makedirs(path)
         os.chmod(self.xdg_runtime_dir, 0o700)
         self._env = {
-            "PATH": "/usr/bin:/bin",
+            "PATH": workspace_path(),
             "LANG": "C",
             "TERM": os.environ.get("TERM") or "screen",
             "SHELL": "/bin/sh",

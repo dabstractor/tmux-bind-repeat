@@ -712,14 +712,14 @@
               "type": "Task",
               "id": "P1.M5.T2",
               "title": "Supported-version and OS matrix",
-              "status": "Ready",
+              "status": "Complete",
               "description": "PRD §2: support for earlier releases must be demonstrated, not inferred; SPEC checklist 4: capture tmux version, OS, command, counts, failures/skips and native differences.",
               "subtasks": [
                 {
                   "type": "Subtask",
                   "id": "P1.M5.T2.S1",
                   "title": "Run the matrix on available tmux versions and capture evidence",
-                  "status": "Ready",
+                  "status": "Complete",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M5.T1.S1"
@@ -741,14 +741,14 @@
               "type": "Task",
               "id": "P1.M5.T3",
               "title": "Release documentation (README, CHANGELOG, LICENSE)",
-              "status": "Planned",
+              "status": "Ready",
               "description": "PRD §6.3: working README recipes, supported matrix, limitations, upgrade and unbind steps, changelog and license; design-stage banners removed only with runnable code and passing isolated tests.",
               "subtasks": [
                 {
                   "type": "Subtask",
                   "id": "P1.M5.T3.S1",
                   "title": "README release rewrite",
-                  "status": "Planned",
+                  "status": "Ready",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M5.T2.S1",
@@ -775,7 +775,7 @@
                   "type": "Subtask",
                   "id": "P1.M5.T3.S2",
                   "title": "CHANGELOG.md and LICENSE",
-                  "status": "Planned",
+                  "status": "Ready",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M5.T3.S1"
