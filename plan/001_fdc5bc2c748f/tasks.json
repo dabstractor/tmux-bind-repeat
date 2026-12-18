@@ -18,7 +18,7 @@
               "type": "Task",
               "id": "P1.M1.T1",
               "title": "Isolated server harness (tests/brharness.py, tests/test_isolation.py)",
-              "status": "Researching",
+              "status": "Complete",
               "description": "SPEC checklist item 1: build the disposable-server PTY harness before any product code.",
               "subtasks": [
                 {
@@ -70,7 +70,7 @@
                   "type": "Subtask",
                   "id": "P1.M1.T1.S4",
                   "title": "Fixture writers, keymap snapshots, product loaders",
-                  "status": "Researching",
+                  "status": "Complete",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M1.T1.S2"
@@ -98,7 +98,7 @@
                   "type": "Subtask",
                   "id": "P1.M1.T2.S1",
                   "title": "Control: entry once, member repeat, nonmember delivered once",
-                  "status": "Planned",
+                  "status": "Ready",
                   "story_points": 2,
                   "dependencies": [
                     "P1.M1.T1.S3"

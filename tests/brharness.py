@@ -28,6 +28,8 @@ binary to test against; otherwise tmux is discovered via PATH at import. When
 no usable tmux binary can be found, importing this module raises RuntimeError
 so the whole suite fails loudly at load time — a missing binary must be a
 clear failure for the full suite, never a per-test opt-out.
+
+Fixtures complete the harness: ``Workspace.write_declarations``/``Workspace.checkout`` write the declarations file and a spaced-path repository checkout, ``Keymap``/``Fixture`` hold the synthetic keymaps, ``Server.snapshot`` captures byte-comparable keymap state, and ``Server.load_entrypoint`` runs a checkout entry point through either README recipe (a workspace TPM mimic, or run-shell plus a separate ``source-file``); stubs live only inside workspaces, never at the repository root.
 """
 
 import fcntl
@@ -137,6 +139,40 @@ class Workspace:
     def __exit__(self, exc_type, exc, tb):
         self.close()
         return False
+
+    # --- declarations writer and repository checkout (S4) ---------------------------
+
+    def write_declarations(self, lines, name=None):
+        """Write one declaration per line into <workspace>/<name> (default
+        DECLARATIONS_FILE), UTF-8 with a trailing newline; refuse any non-str or
+        multi-line entry before writing anything. Returns the absolute path."""
+        if name is None:
+            name = DECLARATIONS_FILE
+        lines = list(lines)
+        for line in lines:
+            if not isinstance(line, str) or "\n" in line:
+                raise HarnessError("brharness: declaration lines must be single-line str")
+        path = os.path.join(self.root, name)
+        with open(path, "w", encoding="utf-8") as declarations:
+            declarations.write("\n".join(lines) + "\n")
+        return path
+
+    def checkout(self, name=None):
+        """Copy the repository into <workspace>/<name> (default CHECKOUT_DIR — the
+        path contains spaces on purpose) with copy2 so permission bits survive;
+        .git, .pi, plan, __pycache__ and *.bin are left behind and an existing
+        destination is refused. Returns the absolute path."""
+        if name is None:
+            name = CHECKOUT_DIR
+        dst = os.path.join(self.root, name)
+        if os.path.exists(dst):
+            raise HarnessError("brharness: checkout %r already exists" % dst)
+        shutil.copytree(
+            str(REPO_ROOT),
+            dst,
+            ignore=shutil.ignore_patterns(".git", ".pi", "plan", "__pycache__", "*.bin"),
+        )
+        return dst
 
 
 DEFAULT_SHELL = "/bin/sh"
@@ -472,6 +508,82 @@ class Server:
                 out[parts[0]] = parts[1]
         return out
 
+    # --- keymap snapshots and product loaders (S4) ----------------------------------
+
+    def snapshot(self, *sections):
+        """Byte-comparable keymap snapshot: a '# <argv>' header plus raw stdout per
+        section (keys = list-keys, aliases = show-options -s command-alias, options
+        = show-options -g; all three in SNAPSHOT_SECTIONS order when none are
+        named). Unknown sections are refused before any spawn."""
+        known = dict(SNAPSHOT_SECTIONS)
+        names = list(sections) if sections else [name for name, _ in SNAPSHOT_SECTIONS]
+        for name in names:
+            if name not in known:
+                raise HarnessError(
+                    "brharness: unknown snapshot section %r (choose from %s)"
+                    % (name, ", ".join(known))
+                )
+        out = bytearray()
+        for name in names:
+            argv = known[name]
+            header = ("# " + " ".join(argv) + "\n").encode("utf-8")
+            out += header + self.run(*argv).stdout.encode("utf-8")
+        return bytes(out)
+
+    def load_entrypoint(self, recipe, checkout, *, declarations=None):
+        """Run a checkout's entry point through one of the README recipes.
+
+        'tpm' sets @plugin (and, with declarations, @bind-repeat-file BEFORE the
+        runner, in README order), then executes the entry through the workspace TPM
+        mimic: the entry runs as a program with output discarded and a failing entry
+        is swallowed (TPM's contract — assert effects, never rc/stdout).
+        'explicit' runs the entry synchronously via run-shell (stdout captured, a
+        non-zero exit raises HarnessError) and, with declarations, sources them as a
+        SEPARATE Server.run — the declarations are parsed afresh, so aliases the
+        entry registered are visible (PRD §2).
+        """
+        if recipe not in RECIPES:
+            raise HarnessError(
+                "brharness: unknown recipe %r (choose from %s)" % (recipe, ", ".join(RECIPES))
+            )
+        if not isinstance(checkout, str) or not os.path.isdir(checkout):
+            raise HarnessError("brharness: checkout %r is not a directory" % (checkout,))
+        entry = os.path.join(checkout, ENTRY_POINT)
+        if not os.path.isfile(entry):
+            raise HarnessError(
+                "brharness: no entry point at %r; use ws.checkout() and (until P1.M3 "
+                "lands) write a stub" % entry
+            )
+        if declarations is not None and not (
+            isinstance(declarations, str) and os.path.isfile(declarations)
+        ):
+            raise HarnessError("brharness: declarations %r is not a file" % (declarations,))
+        if recipe == "tpm":
+            self.run("set-option", "-g", "@plugin", PLUGIN_NAME)
+            if declarations is not None:
+                # README order: the option is set BEFORE the TPM runner is invoked.
+                self.run("set-option", "-g", "@bind-repeat-file", declarations)
+            runner = os.path.join(self._root, TPM_FIXTURE)
+            with open(runner, "w", encoding="utf-8") as mimic:
+                mimic.write(TPM_MIMIC)
+            os.chmod(runner, 0o755)
+            # One /bin/sh command line on the server side: '<mimic> <entry>' as two
+            # quoted words, so a checkout path containing spaces stays one word each.
+            cp = self.run("run-shell", " ".join(shlex.quote(part) for part in (runner, entry)))
+        else:
+            runner = None
+            cp = self.run("run-shell", shlex.quote(entry))  # synchronous; rc/status propagate
+            if declarations is not None:
+                self.run("source-file", declarations)  # SEPARATE run = new parse
+        return {
+            "recipe": recipe,
+            "entry": entry,
+            "declarations": declarations,
+            "runner": runner,
+            "stdout": cp.stdout,
+            "stderr": cp.stderr,
+        }
+
 
 class PtyClient:
     """A real tmux client on its own pty: pty.fork() + execve(tmux -N -S <sock> -f
@@ -750,3 +862,103 @@ class PtyClient:
     def _tail(self):
         """The last received bytes, for error messages."""
         return repr(bytes(self._buf[-200:]))
+
+
+# --- fixtures, keymap snapshots and product loaders (S4) --------------------------------------
+#
+# New names for the fixture/loader layer; the S1 (Workspace/Server.run), S2 (start/stop)
+# and S3 (PtyClient/observers) code above is untouched.
+
+DECLARATIONS_FILE = "repeat-keys.conf"  # README name; written INSIDE the workspace
+CHECKOUT_DIR = "check out dir"  # spaces on purpose (SPEC checklist 1)
+ENTRY_POINT = "bind_repeat.tmux"  # the sole root-level *.tmux of the product (P1.M3)
+TPM_FIXTURE = "tpm_fixture.sh"  # workspace stand-in for TPM's source_plugins.sh
+PLUGIN_NAME = "dabstractor/tmux-bind-repeat"
+RECIPES = ("tpm", "explicit")
+REPEAT_MS = 600  # generous native interval, pinned by the fixture (the product never sets it)
+SNAPSHOT_SECTIONS = (
+    ("keys", ("list-keys",)),
+    ("aliases", ("show-options", "-s", "command-alias")),
+    ("options", ("show-options", "-g")),
+)
+TPM_MIMIC = """#!/bin/sh
+# brharness stand-in for tmux-plugins/tpm scripts/source_plugins.sh
+# silently_source_all_tmux_files(): every plugin entry file is EXECUTED as a
+# program with stdout and stderr discarded. TPM globs "$plugin_path"*.tmux
+# unquoted; here the exact entry path is passed as an argument so a checkout
+# path containing spaces survives (TPM's own word splitting is out of scope).
+for tmux_file in "$@"; do
+	[ -f "$tmux_file" ] || continue
+	"$tmux_file" >/dev/null 2>&1
+done
+exit 0
+"""
+
+
+class Keymap:
+    """One synthetic keymap: what the server conf pins and what the declarations bind.
+
+    ``groups`` maps repeat-table -> member keys, ``root`` holds root-shortcut binds
+    for nonmembers; every member key's marker is its upper-case letter, written with
+    ``set-option -ag @trace``. ``declarations`` are the bind-repeat lines for the
+    declarations file, ``conf_lines`` the server conf lines (prefix, pinned
+    intervals, root shortcuts).
+    """
+
+    def __init__(self, name, prefix, groups, root, repeat_ms, initial_ms):
+        self.name = name
+        self.prefix = prefix
+        self.groups = dict(groups)
+        self.root = dict(root)
+        self.repeat_ms = repeat_ms
+        self.initial_ms = repeat_ms if initial_ms is None else initial_ms
+
+    @property
+    def declarations(self):
+        """The bind-repeat declaration lines, members in group-then-key order."""
+        return tuple(
+            "bind-repeat %s %s 'set-option -ag @trace %s'" % (key, table, key.upper())
+            for table, keys in self.groups.items()
+            for key in keys
+        )
+
+    @property
+    def conf_lines(self):
+        """Server conf lines: prefix, pinned intervals (omitted when unset), root shortcuts."""
+        lines = ["set -g prefix %s" % ("C-b" if self.prefix == b"\x02" else "C-a")]
+        if self.initial_ms is not None:
+            lines.append("set -g initial-repeat-time %d" % self.initial_ms)
+        if self.repeat_ms is not None:
+            lines.append("set -g repeat-time %d" % self.repeat_ms)
+        lines.extend(
+            "bind-key -T root %s set-option -ag @trace %s" % (key, marker)
+            for key, marker in self.root.items()
+        )
+        return tuple(lines)
+
+    def markers(self):
+        """{key: @trace marker} for members AND root shortcuts."""
+        out = {key: key.upper() for keys in self.groups.values() for key in keys}
+        out.update(self.root)
+        return out
+
+    def table_of(self, key):
+        """Group table of a member key, 'root' for a root shortcut, '' for a nonmember."""
+        for table, keys in self.groups.items():
+            if key in keys:
+                return table
+        return "root" if key in self.root else ""
+
+
+class Fixture:
+    """Namespace of the SPEC's deterministic fixtures (arbitrary names, no PRD examples)."""
+
+    @staticmethod
+    def alpha_beta(*, repeat_ms=REPEAT_MS, initial_ms=None):
+        """SPEC "Deterministic acceptance fixture": alpha {a, b}, beta {d}, prefix C-b."""
+        return Keymap("alpha_beta", b"\x02", {"alpha": "ab", "beta": "d"}, {}, repeat_ms, initial_ms)
+
+    @staticmethod
+    def second_keymap(*, repeat_ms=REPEAT_MS, initial_ms=None):
+        """A deliberately unrelated keymap: prefix C-a, gamma {f, g}, delta {h}, root r -> R."""
+        return Keymap("second", b"\x01", {"gamma": "fg", "delta": "h"}, {"r": "R"}, repeat_ms, initial_ms)
