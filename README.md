@@ -28,6 +28,12 @@ The file is separate on purpose: tmux must know the alias **before it parses the
 
 Optional: [Tubular](https://github.com/dabstractor/tubular-tmux) can style these tables. [tmux-soft-close](https://github.com/dabstractor/tmux-soft-close) is a separate project; **never** put a destructive operation in a repeat group by accident.
 
+## Public interface
+
+| Option | Scope | Meaning |
+| --- | --- | --- |
+| `@bind-repeat-ready` | server | `1` once this installation's `bind-repeat` command alias is registered on the server and confirmed by reading it back. It signals registration only: not that any key is bound, and not that every line of an optional declarations file succeeded. It is unset when the alias could not be installed, was refused because another configuration owns `bind-repeat`, or was never installed — so a guarded post-TPM `source-file` can rely on it. Read it with `tmux show-options -sv @bind-repeat-ready`.
+
 ## Troubleshooting
 
 | Symptom | First check |

@@ -155,11 +155,46 @@ fi
 # the exit status. Passed as one argv element: tmux never re-parses it.
 ALIAS_VALUE="bind-repeat=run-shell -E \"sh '$HELPER' s#{q:socket_path} k#{q:1} t#{q:2} c#{q:3} x#{q:4}\""
 
+# P1.M3.T2.S3: readiness and concurrent-initializer safety.
+# @bind-repeat-ready (server user option) is 1 ONLY while this installation's alias is confirmed usable: set in the SAME
+# command list as the alias and the record (one client, one list: a competing initializer sees all or nothing — SPEC step 3,
+# G9), read back with everything else, and cleared whenever the alias cannot be confirmed. Declarations-file errors
+# (P1.M3.T3) never clear it (G1).
+READY=@bind-repeat-ready
+
+clear_ready() {
+    # Unsetting an unset option succeeds (probed), so this is safe on every path.
+    t set-option -s -u "$READY" 2>/dev/null || :
+}
+
+ensure_ready() {
+    # An owned, unchanged alias writes nothing on reload (BR7) — except restoring readiness a failed init cleared.
+    ready_current=$(t show-options -sv "$READY" 2>/dev/null) || ready_current=''
+    [ "$ready_current" = 1 ] || t set-option -s "$READY" 1 || \
+        gate_fail "cannot set $READY (tmux exit $?)"
+}
+
+confirm_alias() {
+    # confirm_alias SLOT -> every artifact of the claim reads back byte for byte. A command list stops at its first
+    # failing command (probed: alias written, later options not), so the list's exit status proves nothing by itself.
+    confirm_back=$(t show-options -sv "command-alias[$1]" 2>/dev/null) || confirm_back=''
+    [ "$confirm_back" = "$ALIAS_VALUE" ] || \
+        rollback_fail "the command alias at command-alias[$1] does not read back as written"
+    confirm_back=$(t show-options -sv @_bind_repeat_alias 2>/dev/null) || confirm_back=''
+    [ "$confirm_back" = "$ALIAS_VALUE" ] || \
+        rollback_fail "the ownership record for command-alias[$1] does not read back as written"
+    confirm_back=$(t show-options -sv @_bind_repeat_slot 2>/dev/null) || confirm_back=''
+    [ "$confirm_back" = "$1" ] || \
+        rollback_fail "the recorded slot for command-alias[$1] does not read back as written"
+    confirm_back=$(t show-options -sv "$READY" 2>/dev/null) || confirm_back=''
+    [ "$confirm_back" = 1 ] || rollback_fail "$READY does not read back as 1 for command-alias[$1]"
+}
+
 rollback_fail() {
     # rollback_fail PROBLEM -> put the slot back the way this run found it (write_before, or nothing when it was
-    # free), then refuse the way the gate does. Reached only AFTER the alias write succeeded, so the slot exists and
-    # the restore can succeed; a half-installed slot must never read as ours nor as a foreign alias to hunt down.
-    # The record is not touched: without its entry it proves nothing (S1).
+    # free), clear readiness (the alias is gone or not ours to use), then refuse the way the gate does. Safe even when
+    # the refused list never reached tmux: unsetting a free index or an unset option succeeds. The record is not touched:
+    # without its entry it proves nothing (S1).
     if [ -n "$write_before" ]; then
         if t set-option -s "command-alias[$write_slot]" "$write_before"; then
             write_note="command-alias[$write_slot] was restored"
@@ -173,23 +208,23 @@ rollback_fail() {
             write_note="removing command-alias[$write_slot] FAILED; inspect 'tmux show-options -sv command-alias[$write_slot]'"
         fi
     fi
+    clear_ready
     gate_fail "$1; $write_note"
 }
 
 write_alias() {
-    # write_alias SLOT PREVIOUS -> the alias value at SLOT (free, or ours already), confirmed byte for byte, then the
-    # record (value, slot) that proves ownership at the next load. Exactly four server calls.
+    # write_alias SLOT PREVIOUS -> the alias value at SLOT (free, or ours already) with the ownership record and
+    # readiness, as ONE command list: the server runs a list from one client as a unit, so a concurrent initializer never
+    # finds or leaves the alias without its record, and two initializers of one checkout write identical bytes to the
+    # identical slot (probed: 12 racing jobs, one entry). Then the read-back.
     write_slot=$1
     write_before=$2
-    t set-option -s "command-alias[$write_slot]" "$ALIAS_VALUE" || \
-        gate_fail "cannot install the command alias at command-alias[$write_slot] (tmux exit $?); command-alias[$write_slot] was left as it was"
-    alias_back=$(t show-options -sv "command-alias[$write_slot]" 2>/dev/null) || alias_back=''
-    [ "$alias_back" = "$ALIAS_VALUE" ] || \
-        rollback_fail "the command alias at command-alias[$write_slot] does not read back as written"
-    t set-option -s @_bind_repeat_alias "$ALIAS_VALUE" || \
-        rollback_fail "cannot record ownership of command-alias[$write_slot] (tmux exit $?)"
-    t set-option -s @_bind_repeat_slot "$write_slot" || \
-        rollback_fail "cannot record ownership of command-alias[$write_slot] (tmux exit $?)"
+    t set-option -s "command-alias[$write_slot]" "$ALIAS_VALUE" ';' \
+        set-option -s @_bind_repeat_alias "$ALIAS_VALUE" ';' \
+        set-option -s @_bind_repeat_slot "$write_slot" ';' \
+        set-option -s "$READY" 1 || \
+        rollback_fail "cannot install the command alias at command-alias[$write_slot] (tmux exit $?)"
+    confirm_alias "$write_slot"
 }
 
 case $ALIAS_STATE in
@@ -198,14 +233,18 @@ case $ALIAS_STATE in
     owned)
         # Ours already: the slot stays where it is. Only a stale value (the checkout moved, the template changed) is
         # rewritten, in place — never at FREE_INDEX — with the old value as the rollback target. An unchanged reload
-        # writes nothing (BR7): one read, no set-option.
+        # writes nothing (BR7) except restoring a readiness a failed init cleared.
         alias_current=$(t show-options -sv "command-alias[$ALIAS_INDEX]" 2>/dev/null) || alias_current=''
-        if [ "$alias_current" != "$ALIAS_VALUE" ]; then
+        if [ "$alias_current" = "$ALIAS_VALUE" ]; then
+            ensure_ready
+        else
             write_alias "$ALIAS_INDEX" "$alias_current"
         fi ;;
     foreign|ambiguous)
-        # Not ours to touch: not with a record that does not match, not when tmux would run the lowest of two.
+        # Not ours to touch: not with a record that does not match, not when tmux would run the lowest of two. Our own
+        # alias is not usable, so our readiness goes with it; the array and the record stay as they are.
+        clear_ready
         gate_fail "command alias bind-repeat is owned by another configuration; remove it or rename yours" ;;
 esac
 
-# P1.M3.T2.S3: readiness option and concurrent-initializer safety go here.
+# P1.M3.T3.S1: read and validate @bind-repeat-file; load it and report failures go here.

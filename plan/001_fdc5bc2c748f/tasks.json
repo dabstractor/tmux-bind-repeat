@@ -327,7 +327,7 @@
               "type": "Task",
               "id": "P1.M3.T2",
               "title": "Alias ownership and slot management",
-              "status": "Planned",
+              "status": "Ready",
               "description": "SPEC step 3: read the command-alias array by index, claim a free slot, record ownership in @_bind_repeat_*, treat foreign/changed/ambiguous as errors; BR7, BR8.",
               "subtasks": [
                 {
@@ -369,7 +369,7 @@
                   "type": "Subtask",
                   "id": "P1.M3.T2.S3",
                   "title": "Readiness option and concurrent-initializer safety",
-                  "status": "Ready",
+                  "status": "Complete",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M3.T2.S2"
@@ -388,7 +388,7 @@
                   "type": "Subtask",
                   "id": "P1.M3.T2.S4",
                   "title": "Reload idempotence, foreign and changed alias handling",
-                  "status": "Planned",
+                  "status": "Ready",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M3.T2.S3"
@@ -416,7 +416,7 @@
                   "type": "Subtask",
                   "id": "P1.M3.T3.S1",
                   "title": "Read and validate @bind-repeat-file",
-                  "status": "Planned",
+                  "status": "Researching",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M3.T2.S3"
