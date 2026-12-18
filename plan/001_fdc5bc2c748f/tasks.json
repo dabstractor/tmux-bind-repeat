@@ -686,14 +686,14 @@
               "type": "Task",
               "id": "P1.M5.T1",
               "title": "Release hygiene gate",
-              "status": "Ready",
+              "status": "Complete",
               "description": "SPEC checklist 3/4: one command from the repo root; missing tmux/PTY is a failure, not a skip; POSIX shell only.",
               "subtasks": [
                 {
                   "type": "Subtask",
                   "id": "P1.M5.T1.S1",
                   "title": "Single-command suite, fail-not-skip, POSIX checks",
-                  "status": "Ready",
+                  "status": "Complete",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M4.T1.S2",
@@ -712,14 +712,14 @@
               "type": "Task",
               "id": "P1.M5.T2",
               "title": "Supported-version and OS matrix",
-              "status": "Researching",
+              "status": "Ready",
               "description": "PRD §2: support for earlier releases must be demonstrated, not inferred; SPEC checklist 4: capture tmux version, OS, command, counts, failures/skips and native differences.",
               "subtasks": [
                 {
                   "type": "Subtask",
                   "id": "P1.M5.T2.S1",
                   "title": "Run the matrix on available tmux versions and capture evidence",
-                  "status": "Researching",
+                  "status": "Ready",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M5.T1.S1"
