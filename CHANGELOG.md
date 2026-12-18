@@ -7,6 +7,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The plugin-path gate refuses a `#(` in the checkout path, next to `$NAME`, `${NAME}` and `#{`. tmux format-expands
+  the `run-shell` argument of the command alias at every `bind-repeat` declaration, and `#(cmd)` is tmux's
+  process substitution, so a path such as `/x#(cmd)y/` would have run the embedded command each time a declaration
+  was parsed and then failed to find the helper. Such a checkout is now refused before anything is written, with the
+  existing "contains … move the checkout" message, and the README troubleshooting table lists the new case (BUG-001).
+- The version floor reads `tmux -V` as a `MAJOR.MINOR` anchored at the start, behind at most an optional `tmux ` or
+  `next-` prefix, and refuses every other scheme — OpenBSD's in-tree `tmux openbsd-7.6` for example, which was parsed
+  as 7.6 and so passed the floor — with `tmux openbsd-7.6 is not supported (need >= 3.8)` instead of a misleading
+  missing-option diagnostic; output with no `MAJOR.MINOR` at all is reported as `cannot determine the tmux version`.
+  The README's floor paragraph and version-refusal row say the same (BUG-002).
+- The README removal recipe states that a declared `;` key must be written `\;` — quoted as `'\;'` in a shell — in
+  both `unbind-key` calls, the escaping the plugin itself uses when it binds the key. A bare `;` is tmux's
+  command separator: with `-q` the command exited 0 in silence and the binding and its table stayed in place (BUG-003).
+
 ## [1.0.0] - 2026-12-18
 
 ### Added
