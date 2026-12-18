@@ -1473,6 +1473,28 @@ class TroubleshootingTests(unittest.TestCase):
         self.assertEqual(len(paragraph), 1, paragraph)
         self.assertIn("`tmux openbsd-7.6`", paragraph[0])
 
+    def test_the_removal_recipe_states_the_escaped_semicolon_key_in_both_calls(self):
+        """BUG-003: README admits a quoted ';' as a KEY and the adapter binds it as '\\;', so the removal recipe must
+        say the key is written '\\;' in BOTH unbind-key calls (a bare ';' is a tmux command separator and -q hides the
+        no-op), and the 'Group remains after editing' row must point at that after the text pinned above."""
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+        heads = [i for i, line in enumerate(lines) if line == "## Removal and uninstall"]
+        self.assertEqual(len(heads), 1, heads)                        # the anchor #removal-and-uninstall
+        end = next((i for i in range(heads[0] + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+        section = "\n".join(lines[heads[0]:end])
+        self.assertIn("**Remove one key.**", section)
+        self.assertIn("`tmux unbind-key -q -T <TABLE> '\\;'`", section)   # both calls, the adapter's own escaping
+        self.assertIn("`tmux unbind-key -q -T prefix '\\;'`", section)
+        self.assertIn("command separator", section)                       # the reason is stated
+        rows = [line for line in lines if line.startswith("| Group remains after editing |")]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(rows[0].count("|"), 4, rows[0])                  # still 3 cells
+        pinned = "`tmux unbind-key -q -T <TABLE> <KEY>` and `tmux unbind-key -q -T prefix <KEY>`"
+        self.assertIn(pinned, rows[0])                                   # the text the sibling test pins, verbatim
+        self.assertIn("'\\;'", rows[0][rows[0].index(pinned) + len(pinned):])   # the pointer comes AFTER it
+        self.assertIn("#removal-and-uninstall", rows[0])
+
 
 # --- P1.M4.T2.S1: cold start via both recipes, nondefault path, untouched HOME (BR1/BR7/BR9) ----
 
@@ -1833,6 +1855,31 @@ class InvalidInputTests(ProductCase):
         self.assertEqual(self.members("semi"), ["\\;"])
         self.assertEqual(self.srv.run("list-keys", "-T", "prefix", "\\;", check=False).stdout,
                          "bind-key  -T prefix \\; switch-client -T semi \\; send-keys -K \\; refresh-client\n")
+
+    # ---- test 4b (BUG-003): the removal recipe's trap for the ';' key, on a real server
+    def test_a_bare_semicolon_argv_unbinds_nothing_and_the_escaped_form_unbinds(self):
+        """BUG-003: at the tmux CLI boundary a bare ';' argv element is a command separator, so `unbind-key -q -T
+        semi ';'` exits 0 in silence and changes nothing (the README trap); written '\\;' — the adapter's KEY_ARG — in
+        both calls it removes the member, its table (last member) and the prefix dispatcher (R2, R5)."""
+        path = self.fixture("bind-repeat ';' semi 'display-message -p semi'\n")
+        self.fresh_client()
+        self.assertEqual(self.tpm_load(path), ("", ""))
+        member = "bind-key -r -T semi \\; display-message -p semi\n"
+        dispatcher = r"bind-key\s+-T prefix\s+\\;\s+switch-client -T semi \\; send-keys -K \\; refresh-client\n"
+        self.assertEqual(self.table("semi"), member)
+        self.assertRegex(self.table("prefix"), dispatcher)
+        before = self.srv.snapshot("keys")
+        for table in ("semi", "prefix"):                                # the documented recipe with the key written bare
+            cp = self.srv.run("unbind-key", "-q", "-T", table, ";", check=False)
+            self.assertEqual((cp.returncode, cp.stdout, cp.stderr), (0, "", ""), table)   # -q: silent, rc 0
+        self.assertEqual(self.srv.snapshot("keys"), before)             # and NOT ONE binding changed
+        self.assertEqual(unbind_group(self.srv, "\\;", "semi"), [0, 0])   # the README's '\;' in both calls
+        cp = self.srv.run("list-keys", "-T", "semi", check=False)       # the last member took the table
+        self.assertEqual((cp.returncode, cp.stdout, cp.stderr), (1, "", "table semi doesn't exist\n"))
+        cp = self.srv.run("list-keys", "-T", "prefix", "\\;", check=False)
+        self.assertEqual((cp.returncode, cp.stdout), (1, ""))           # the dispatcher is gone
+        self.assertIn("unknown key", cp.stderr)
+        self.assertNotRegex(self.table("prefix"), dispatcher)
 
     # ---- test 5
     def test_a_foreign_bind_repeat_alias_is_preserved_and_the_file_is_skipped(self):

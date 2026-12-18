@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "kind": "subtask",
+  "item": "P1.M1.T3.S1",
+  "started": "2026-12-18T11:48:45Z",
+  "finished": "2026-12-18T11:48:45Z",
+  "outcome": "not_run",
+  "exit_code": 0,
+  "result_file": "/home/dustin/.config/tmux/plugins/tmux-bind-repeat/plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/P1M1T3S1/checks/subtask-20261218-064845-541190114.json",
+  "checks": [
+    {
+      "name": "shell-syntax",
+      "command": "sh -n bind_repeat.tmux && sh -n scripts/bind-repeat.sh && sh -n validate.sh",
+      "required": true,
+      "stage": "subtask",
+      "outcome": "not_run",
+      "reason": "no_matching_changes",
+      "exit_code": null,
+      "attempts": 0,
+      "duration_s": 0.0,
+      "log": "",
+      "tail": ""
+    },
+    {
+      "name": "shellcheck",
+      "command": "shellcheck -x bind_repeat.tmux scripts/bind-repeat.sh validate.sh",
+      "required": true,
+      "stage": "subtask",
+      "outcome": "not_run",
+      "reason": "no_matching_changes",
+      "exit_code": null,
+      "attempts": 0,
+      "duration_s": 0.0,
+      "log": "",
+      "tail": ""
+    },
+    {
+      "name": "test-suite",
+      "command": "python3 -B -m unittest discover -s tests -p 'test_*.py' -v",
+      "required": true,
+      "stage": "final",
+      "outcome": "deferred",
+      "reason": "stage_final",
+      "exit_code": null,
+      "attempts": 0,
+      "duration_s": 0.0,
+      "log": "",
+      "tail": ""
+    }
+  ],
+  "summary": "2 not_run, 1 deferred",
+  "failed": [],
+  "interrupted": [],
+  "deferred": [
+    "test-suite"
+  ],
+  "not_run": [
+    "shell-syntax",
+    "shellcheck"
+  ],
+  "optional_failed": [],
+  "verified": false,
+  "blockers": []
+}

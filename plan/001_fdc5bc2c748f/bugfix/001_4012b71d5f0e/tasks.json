@@ -4,14 +4,14 @@
       "type": "Phase",
       "id": "P1",
       "title": "Bug-fix release: close the three Minor defects from the v1.0.0 bug hunt",
-      "status": "Planned",
+      "status": "Ready",
       "description": "Hardening follow-up to tmux-bind-repeat v1.0.0. The bug hunt (PRD Overview) found no Critical or Major defects and three Minor ones in the runtime scripts and README: BUG-001 the plugin-path gate accepts a '#(' that tmux executes at every bind-repeat, BUG-002 the version floor reads OpenBSD-style 'tmux openbsd-7.N' as a supported 7.N, BUG-003 the README removal recipe silently no-ops for the supported ';' key. Each fix ships with its regression test and the README text it touches (Mode A); a final task syncs the changeset-level docs (CHANGELOG, README overview). Findings for the PRP agents live in plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/architecture/ (system_context.md, bug_analysis.md, external_deps.md, spec_gaps.md).",
       "milestones": [
         {
           "type": "Milestone",
           "id": "P1.M1",
           "title": "Fix BUG-001, BUG-002 and BUG-003 and sync the release docs",
-          "status": "Planned",
+          "status": "Ready",
           "description": "Three independent fixes, each one Task with one Subtask (failing test, implementation, README text that rides with the change), followed by a documentation Task that depends on all three. Recommended order P1.M1.T1 -> P1.M1.T2 -> P1.M1.T3 -> P1.M1.T4: T1 and T2 both edit bind_repeat.tmux, tests/test_registration.py and the README troubleshooting table (different blocks and rows), so sequential execution avoids merge conflicts. Definition of done for every subtask: the full suite is green on tmux 3.8a (python3 -B -m unittest discover -s tests -p 'test_*.py'), shellcheck and sh -n are clean, and the README-reading tests still pass. SPEC.md and PRD.md are human-owned and never edited.",
           "tasks": [
             {
@@ -66,14 +66,14 @@
               "type": "Task",
               "id": "P1.M1.T3",
               "title": "Document the '\\;' escaping in the removal recipe (BUG-003)",
-              "status": "Ready",
+              "status": "Complete",
               "description": "README-only fix: 'Remove one key' and the 'Group remains after editing' troubleshooting row must state that the supported ';' key is written '\\;' (quoted '\\;' in a shell) in both unbind-key calls - the escaping the adapter itself uses (bind-repeat.sh KEY_ARG) - because a bare ';' is a tmux command separator and '-q' hides the resulting no-op. A README assertion and a real-server proof of the recipe ride with the change.",
               "subtasks": [
                 {
                   "type": "Subtask",
                   "id": "P1.M1.T3.S1",
                   "title": "State the '\\;' form for the ';' key in README removal and troubleshooting, with a test",
-                  "status": "Ready",
+                  "status": "Complete",
                   "story_points": 1,
                   "dependencies": [],
                   "context_scope": "CONTRACT DEFINITION:\n1. RESEARCH NOTE: Read plan/001_fdc5bc2c748f/bugfix/001_4012b71d5f0e/architecture/bug_analysis.md (BUG-003), system_context.md section 3 and external_deps.md. README 'Declaration rules' (line 104) admits 'a quoted ;' as a KEY; the adapter binds it as KEY_ARG='\\;' (scripts/bind-repeat.sh 72-74, validate_key) and tests prove both entries install (tests/test_registration.py ~1723-1745, tests/test_key.py:44, tests/test_member.py:166-169). README 'Remove one key' (README.md 187-193) shows only 'unbind-key -q -T resize-repeat Left' and 'unbind-key -q -T prefix Left'. At the tmux CLI a bare ';' argument is a command separator: 'tmux unbind-key -q -T semi ';' exits 0 silently and leaves the binding and its table; '\\;' removes them (PRD h3.2 - verified fact). TroubleshootingTests line ~1381 pins the exact substring '`tmux unbind-key -q -T <TABLE> <KEY>` and `tmux unbind-key -q -T prefix <KEY>`' inside the table rows - keep it verbatim.\n2. INPUT: README.md 'Removal and uninstall' (179-207) and the 'Group remains after editing' troubleshooting row (~145); real-server fixtures: the ';' declaration bind-repeat ';' semi 'display-message -p semi' (~1728) and the removal test with unbind_group(srv, table, key) (~1850, ~2008-2050), which passes the key as ONE argv element through server.run('unbind-key', '-q', '-T', table, key).\n3. LOGIC: Documentation-only change in README.md (no runtime code). (a) Failing test first: extend the README-reading assertions (TroubleshootingTests or a sibling in tests/test_registration.py) so the 'Remove one key' section must contain the escaped form for BOTH calls (\"unbind-key -q -T <TABLE> '\\;'\" and \"unbind-key -q -T prefix '\\;'\"), and add a real-server assertion beside the existing ';' fixture: after declaring ';' in table 'semi', server.run('unbind-key', '-q', '-T', 'semi', ';') returns rc 0 while list-keys -T semi still shows the binding (the documented trap); server.run('unbind-key', '-q', '-T', 'semi', '\\;') removes it and the table; the same two steps for prefix. (b) README: under 'Remove one key' add a bullet saying that a declared `;` key must be written `\\;` (quoted `'\\;'` in a shell) in both unbind-key calls - `tmux unbind-key -q -T <TABLE> '\\;'` and `tmux unbind-key -q -T prefix '\\;'` - the escaping the plugin itself uses when it binds; a bare `;` is a tmux command separator, so with -q the command silently does nothing (rc 0) and the binding and its table stay. Add a short pointer to that bullet in the 'Group remains after editing' row AFTER the pinned substring. Keep the '#removal-and-uninstall' anchor and every other pinned row intact. Mock nothing: the harness isolates the server.\n4. OUTPUT: README.md with the '\\;' note in both places; suite green; no script changes (sh -n untouched). P1.M1.T4.S1 and P1.M1.T4.S2 summarise this change.\n5. DOCS: [Mode A] this subtask IS the doc fix (README.md 'Removal and uninstall' + the troubleshooting row). SPEC.md 'Reload and removal' (96-107) has the same gap but is human-owned: recorded in architecture/spec_gaps.md item 1 - do not edit it. The adapter's dispatcher-failure remedy text (scripts/bind-repeat.sh, bind_dispatcher; tests/test_dispatcher.py:45-47) has the same latent gap for ';' and is OUT of this PRD's scope (spec_gaps.md item 5) - do not change it here.",
@@ -90,14 +90,14 @@
               "type": "Task",
               "id": "P1.M1.T4",
               "title": "Sync changeset-level documentation",
-              "status": "Planned",
+              "status": "Ready",
               "description": "Mode B catch-all for the whole changeset: the CHANGELOG entries under [Unreleased] and the README statements that only make sense once all three fixes are in place (the hand-maintained suite count in 'Supported tmux / OS', a final consistency sweep). Runs last by dependency.",
               "subtasks": [
                 {
                   "type": "Subtask",
                   "id": "P1.M1.T4.S1",
                   "title": "Add the three fixes to CHANGELOG [Unreleased] as '### Fixed'",
-                  "status": "Planned",
+                  "status": "Ready",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M1.T1.S1",
@@ -119,7 +119,7 @@
                   "type": "Subtask",
                   "id": "P1.M1.T4.S2",
                   "title": "Sweep README against the shipped fixes and refresh the verified suite count",
-                  "status": "Planned",
+                  "status": "Ready",
                   "story_points": 1,
                   "dependencies": [
                     "P1.M1.T1.S1",
