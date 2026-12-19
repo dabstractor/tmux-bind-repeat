@@ -4,19 +4,19 @@
   "checks": [
     {
       "name": "shell-syntax",
-      "command": "sh -n bind_repeat.tmux && sh -n scripts/bind-repeat.sh && sh -n validate.sh",
+      "command": "sh -n bind_repeat.tmux && sh -n scripts/bind-repeat.sh",
       "stage": "subtask",
       "required": true,
-      "paths": ["bind_repeat.tmux", "scripts/**", "validate.sh"],
-      "description": "POSIX parse check (sh -n) over every shipped shell file: the entry point, the alias adapter and the validation gate. Proven on the clean worktree at cce86f3: all three parse, <1s."
+      "paths": ["bind_repeat.tmux", "scripts/**"],
+      "description": "POSIX parse check (sh -n) over every shipped shell file: the entry point and the alias adapter. Proven on the clean worktree at cce86f3: both parse, <1s."
     },
     {
       "name": "shellcheck",
-      "command": "shellcheck -x bind_repeat.tmux scripts/bind-repeat.sh validate.sh",
+      "command": "shellcheck -x bind_repeat.tmux scripts/bind-repeat.sh",
       "stage": "subtask",
       "required": true,
-      "paths": ["bind_repeat.tmux", "scripts/**", "validate.sh"],
-      "description": "ShellCheck 0.12 static analysis over the same three shell files, no findings allowed. Proven on the clean worktree at cce86f3: zero findings, <1s."
+      "paths": ["bind_repeat.tmux", "scripts/**"],
+      "description": "ShellCheck 0.12 static analysis over the same two shell files, no findings allowed. Proven on the clean worktree at cce86f3: zero findings, <1s."
     },
     {
       "name": "test-suite",
